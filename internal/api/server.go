@@ -14,14 +14,16 @@ import (
 	"github.com/Cass67/vaultdrive/internal/config"
 	"github.com/Cass67/vaultdrive/internal/crypt"
 	"github.com/Cass67/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/storage"
 )
 
 const vaultCheckPlaintext = "VAULTDRIVE_KEY_VERIFICATION_V1"
 
-// Server wires together HTTP endpoints, Google Drive, and the unlocked vault cipher.
+// Server wires together HTTP endpoints, multi-cloud storage mesh, and the unlocked vault cipher.
 type Server struct {
 	store       *config.Store
 	driveClient *drive.Client
+	mesh        *storage.Mesh
 	webFS       fs.FS
 	sec         *securityManager
 	shares      *shareStore
@@ -40,6 +42,7 @@ func NewServer(store *config.Store, dc *drive.Client, webFS fs.FS) *Server {
 	s := &Server{
 		store:       store,
 		driveClient: dc,
+		mesh:        storage.NewMesh(store, dc),
 		webFS:       webFS,
 		sec:         sec,
 		shares:      newShareStore(),
@@ -123,6 +126,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/trash", s.handleListTrash)
 	mux.HandleFunc("POST /api/trash/{id}/restore", s.handleRestoreTrash)
 	mux.HandleFunc("DELETE /api/trash/{id}", s.handleDeleteTrashPermanent)
+
+	// Multi-Cloud Storage Mesh Locations & Cross-Cloud Transfers
+	mux.HandleFunc("GET /api/locations", s.handleListLocations)
+	mux.HandleFunc("POST /api/locations", s.handleAddLocation)
+	mux.HandleFunc("DELETE /api/locations/{id}", s.handleRemoveLocation)
+	mux.HandleFunc("GET /api/locations/{id}/oauth/start", s.handleLocationOAuthStart)
+	mux.HandleFunc("GET /api/locations/{id}/oauth/callback", s.handleLocationOAuthCallback)
+	mux.HandleFunc("POST /api/mesh/transfer", s.handleMeshTransfer)
 
 	// Embedded Web PWA + SPA fallback
 	if s.webFS != nil {

@@ -51,6 +51,7 @@ const shareNotFoundHTML = `<!doctype html><html><body style="background:#0d1015;
 // No encryption keys are ever written to disk; shares work while the vault is unlocked.
 type ShareLink struct {
 	Token        string    `json:"token"`
+	LocationID   string    `json:"locationId"`
 	FileID       string    `json:"fileId"`
 	Name         string    `json:"name"`
 	Size         int64     `json:"size"`
@@ -130,18 +131,24 @@ func (st *shareStore) revoke(token string) {
 }
 
 func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
 		FileID       string `json:"fileId"`
+		LocationID   string `json:"locationId"`
 		TTLHours     int    `json:"ttlHours"`
 		MaxDownloads int    `json:"maxDownloads"`
 	}
 	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.FileID) == "" {
 		writeError(w, http.StatusBadRequest, "fileId is required")
 		return
+	}
+	if body.LocationID != "" {
+		if p, found := s.mesh.Get(body.LocationID); found && p.IsConnected() {
+			prov = p
+		}
 	}
 	if body.TTLHours <= 0 {
 		body.TTLHours = 24
@@ -150,7 +157,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		body.TTLHours = 24 * 30
 	}
 
-	meta, err := s.driveClient.GetFile(r.Context(), body.FileID)
+	meta, err := prov.GetFile(r.Context(), body.FileID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -173,6 +180,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	mimeType, cat := detectMimeAndCategory(plainName)
 
 	link := s.shares.create(&ShareLink{
+		LocationID:   prov.ID(),
 		FileID:       meta.ID,
 		Name:         plainName,
 		Size:         plainSize,
@@ -251,7 +259,12 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusServiceUnavailable, "vault is currently locked by owner")
 		return
 	}
-	meta, err := s.driveClient.GetFile(r.Context(), link.FileID)
+	prov, ok := s.mesh.Get(link.LocationID)
+	if !ok || !prov.IsConnected() {
+		writeError(w, http.StatusServiceUnavailable, "storage location unavailable")
+		return
+	}
+	meta, err := prov.GetFile(r.Context(), link.FileID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -284,7 +297,7 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 		isRange = true
 	}
 
-	nonce, err := s.driveClient.GetFileNonce(r.Context(), link.FileID)
+	nonce, err := prov.GetFileNonce(r.Context(), link.FileID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -294,7 +307,7 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	encStream, err := s.driveClient.DownloadRange(r.Context(), link.FileID, plan.EncStart, plan.EncEnd)
+	encStream, err := prov.DownloadRange(r.Context(), link.FileID, plan.EncStart, plan.EncEnd)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return

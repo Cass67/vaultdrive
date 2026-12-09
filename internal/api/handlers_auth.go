@@ -56,6 +56,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	locs, meshUsage, meshLimit := s.mesh.Summaries(r.Context())
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"googleConfigured":    googleConfigured,
 		"googleConnected":     googleConnected,
@@ -67,6 +69,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"nameEncryptionMode":  st.NameEncryptionMode,
 		"favoriteIds":         st.FavoriteIDs,
 		"autoLockMinutes":     s.sec.autoLockMinutes(),
+		"locations":           locs,
+		"meshUsage":           meshUsage,
+		"meshLimit":           meshLimit,
 	})
 }
 

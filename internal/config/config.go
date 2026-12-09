@@ -49,7 +49,28 @@ func LoadEnv() EnvConfig {
 	}
 }
 
-// PersistedState stores non-secret vault settings and Google OAuth tokens on disk.
+// LocationConfig describes a single cloud storage backend in the VaultDrive mesh.
+type LocationConfig struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Kind         string        `json:"kind"` // gdrive | onedrive | dropbox | s3 | webdav
+	RootFolder   string        `json:"rootFolder,omitempty"`
+	RootFolderID string        `json:"rootFolderId,omitempty"`
+	ClientID     string        `json:"clientId,omitempty"`
+	ClientSecret string        `json:"clientSecret,omitempty"`
+	OAuthToken   *oauth2.Token `json:"oauthToken,omitempty"`
+	// S3-compatible (Cloudflare R2, Backblaze B2, OCI Object Storage, MinIO, Wasabi)
+	Endpoint  string `json:"endpoint,omitempty"`
+	Region    string `json:"region,omitempty"`
+	Bucket    string `json:"bucket,omitempty"`
+	AccessKey string `json:"accessKey,omitempty"`
+	SecretKey string `json:"secretKey,omitempty"`
+	// WebDAV (Koofr, InfiniCLOUD, Nextcloud, pCloud, Box)
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+// PersistedState stores non-secret vault settings, locations, and provider tokens on disk.
 // The vault master passphrase is NEVER stored on disk — only an encrypted check token.
 type PersistedState struct {
 	GoogleClientID      string                   `json:"googleClientId,omitempty"`
@@ -61,6 +82,7 @@ type PersistedState struct {
 	VaultCheckToken     string                   `json:"vaultCheckToken,omitempty"`
 	FavoriteIDs         []string                 `json:"favoriteIds,omitempty"`
 	AutoLockMinutes     int                      `json:"autoLockMinutes,omitempty"`
+	Locations           []LocationConfig         `json:"locations,omitempty"`
 }
 
 // Store manages thread-safe persistence of state.json in DataDir.
@@ -109,6 +131,16 @@ func (s *Store) Get() PersistedState {
 	if s.state.OAuthToken != nil {
 		tok := *s.state.OAuthToken
 		cp.OAuthToken = &tok
+	}
+	if len(s.state.Locations) > 0 {
+		cp.Locations = make([]LocationConfig, len(s.state.Locations))
+		for i, loc := range s.state.Locations {
+			if loc.OAuthToken != nil {
+				t := *loc.OAuthToken
+				loc.OAuthToken = &t
+			}
+			cp.Locations[i] = loc
+		}
 	}
 	return cp
 }

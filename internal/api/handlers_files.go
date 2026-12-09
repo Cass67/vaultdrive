@@ -20,6 +20,7 @@ import (
 	"github.com/Cass67/vaultdrive/internal/config"
 	"github.com/Cass67/vaultdrive/internal/crypt"
 	"github.com/Cass67/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/storage"
 )
 
 // uploadSession streams chunked browser uploads (e.g. 32 MiB chunks through Cloudflare Tunnel)
@@ -36,6 +37,8 @@ type uploadSession struct {
 // VaultItem is the decrypted representation of a file or folder returned to the web/mobile client.
 type VaultItem struct {
 	ID            string `json:"id"`
+	LocationID    string `json:"locationId,omitempty"`
+	LocationName  string `json:"locationName,omitempty"`
 	Name          string `json:"name"`
 	Path          string `json:"path,omitempty"`
 	IsFolder      bool   `json:"isFolder"`
@@ -48,8 +51,8 @@ type VaultItem struct {
 }
 
 func (s *Server) requireReady(w http.ResponseWriter, r *http.Request) (*crypt.Cipher, bool) {
-	if !s.driveClient.IsConnected() {
-		writeError(w, http.StatusUnauthorized, "Google Drive is not connected")
+	if len(s.mesh.Connected()) == 0 {
+		writeError(w, http.StatusUnauthorized, "no storage provider is connected")
 		return nil, false
 	}
 	c := s.getCipher()
@@ -58,6 +61,19 @@ func (s *Server) requireReady(w http.ResponseWriter, r *http.Request) (*crypt.Ci
 		return nil, false
 	}
 	return c, true
+}
+
+func (s *Server) requireProvider(w http.ResponseWriter, r *http.Request) (*crypt.Cipher, storage.Provider, bool) {
+	c, ok := s.requireReady(w, r)
+	if !ok {
+		return nil, nil, false
+	}
+	prov, _, found := s.providerFor(r)
+	if !found || !prov.IsConnected() {
+		writeError(w, http.StatusBadRequest, "requested storage location is not connected")
+		return nil, nil, false
+	}
+	return c, prov, true
 }
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
@@ -71,42 +87,56 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
 	globalSearch := r.URL.Query().Get("global") == "1"
 	if r.URL.Query().Get("refresh") == "1" {
-		s.driveClient.InvalidateWalkCache()
+		for _, p := range s.mesh.Connected() {
+			p.InvalidateWalkCache()
+		}
 	}
 
 	if (view != "" && view != "drive") || (globalSearch && searchQ != "") {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		entries, _, err := s.driveClient.WalkVaultRecursive(r.Context(), rootID, 2000)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
 		filterView := view
 		if filterView == "drive" {
 			filterView = ""
 		}
-		items := s.decryptWalkEntries(c, entries, searchQ, filterView)
-		sort.Slice(items, func(i, j int) bool {
-			return items[i].ModifiedTime > items[j].ModifiedTime
+		var allItems []VaultItem
+		for _, prov := range s.mesh.Connected() {
+			rootID, err := prov.EnsureRootFolder(r.Context())
+			if err != nil {
+				continue
+			}
+			entries, _, err := prov.WalkVaultRecursive(r.Context(), rootID, 2000)
+			if err != nil {
+				continue
+			}
+			items := s.decryptWalkEntries(c, entries, searchQ, filterView)
+			for i := range items {
+				items[i].LocationID = prov.ID()
+				items[i].LocationName = prov.Name()
+			}
+			allItems = append(allItems, items...)
+		}
+		sort.Slice(allItems, func(i, j int) bool {
+			return allItems[i].ModifiedTime > allItems[j].ModifiedTime
 		})
-		if view == "recent" && len(items) > 100 {
-			items = items[:100]
+		if view == "recent" && len(allItems) > 100 {
+			allItems = allItems[:100]
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"parentId": rootID,
+			"parentId": "root",
 			"view":     view,
 			"global":   globalSearch,
-			"items":    items,
+			"items":    allItems,
 		})
 		return
 	}
 
+	prov, locID, found := s.providerFor(r)
+	if !found || !prov.IsConnected() {
+		writeError(w, http.StatusBadRequest, "requested storage location is not connected")
+		return
+	}
+
 	if parentID == "" || parentID == "root" {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
+		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -114,13 +144,17 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		parentID = rootID
 	}
 
-	rawFiles, err := s.driveClient.ListChildren(r.Context(), parentID)
+	rawFiles, err := prov.ListChildren(r.Context(), parentID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
 	items := s.decryptDriveItems(c, rawFiles, searchQ, "")
+	for i := range items {
+		items[i].LocationID = locID
+		items[i].LocationName = prov.Name()
+	}
 
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].IsFolder != items[j].IsFolder {
@@ -130,8 +164,9 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"parentId": parentID,
-		"items":    items,
+		"parentId":   parentID,
+		"locationId": locID,
+		"items":      items,
 	})
 }
 
@@ -223,7 +258,7 @@ func (s *Server) decryptWalkEntries(c *crypt.Cipher, entries []drive.VaultWalkEn
 }
 
 func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -241,7 +276,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.ParentID == "" || body.ParentID == "root" {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
+		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -250,7 +285,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	encName := c.EncryptSegment(body.Name)
-	created, err := s.driveClient.CreateFolder(r.Context(), body.ParentID, encName)
+	created, err := prov.CreateFolder(r.Context(), body.ParentID, encName)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -267,14 +302,14 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
 
 	parentID := strings.TrimSpace(r.URL.Query().Get("parentId"))
 	if parentID == "" || parentID == "root" {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
+		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -312,7 +347,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 
 		encName := c.EncryptSegment(filename)
-		df, err := s.driveClient.UploadFile(r.Context(), parentID, encName, encReader, -1)
+		df, err := prov.UploadFile(r.Context(), parentID, encName, encReader, -1)
 		_ = part.Close()
 		if err != nil {
 			writeError(w, http.StatusBadGateway, fmt.Sprintf("upload %s: %v", filename, err))
@@ -338,7 +373,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -353,7 +388,7 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 	}
 	parentID := strings.TrimSpace(body.ParentID)
 	if parentID == "" || parentID == "root" {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
+		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -392,7 +427,7 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 
 	go func() {
 		defer close(sess.doneCh)
-		df, err := s.driveClient.UploadFile(context.Background(), parentID, encName, encReader, expectedEncSize)
+		df, err := prov.UploadFile(context.Background(), parentID, encName, encReader, expectedEncSize)
 		if err != nil {
 			sess.err = err
 			_ = pr.CloseWithError(err)
@@ -466,7 +501,7 @@ func (s *Server) handleUploadSessionFinish(w http.ResponseWriter, r *http.Reques
 
 // handleStreamFile serves decrypted files with full HTTP 206 Partial Content seeking!
 func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -476,7 +511,7 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	meta, err := s.driveClient.GetFile(r.Context(), fileID)
+	meta, err := prov.GetFile(r.Context(), fileID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -528,7 +563,7 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 		isRange = true
 	}
 
-	nonce, err := s.driveClient.GetFileNonce(r.Context(), fileID)
+	nonce, err := prov.GetFileNonce(r.Context(), fileID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("read encryption header: %v", err))
 		return
@@ -540,7 +575,7 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	encStream, err := s.driveClient.DownloadRange(r.Context(), fileID, plan.EncStart, plan.EncEnd)
+	encStream, err := prov.DownloadRange(r.Context(), fileID, plan.EncStart, plan.EncEnd)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -560,7 +595,7 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -573,7 +608,7 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	encName := c.EncryptSegment(strings.TrimSpace(body.Name))
-	if err := s.driveClient.Rename(r.Context(), fileID, encName); err != nil {
+	if err := prov.Rename(r.Context(), fileID, encName); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -581,11 +616,12 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireReady(w, r); !ok {
+	_, prov, ok := s.requireProvider(w, r)
+	if !ok {
 		return
 	}
 	fileID := r.PathValue("id")
-	if err := s.driveClient.Trash(r.Context(), fileID); err != nil {
+	if err := prov.Trash(r.Context(), fileID); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -593,7 +629,8 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireReady(w, r); !ok {
+	_, prov, ok := s.requireProvider(w, r)
+	if !ok {
 		return
 	}
 	fileID := r.PathValue("id")
@@ -606,7 +643,7 @@ func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
 	}
 	dest := strings.TrimSpace(body.NewParentID)
 	if dest == "root" {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
+		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -617,7 +654,7 @@ func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot move a folder into itself")
 		return
 	}
-	if err := s.driveClient.Move(r.Context(), fileID, dest); err != nil {
+	if err := prov.Move(r.Context(), fileID, dest); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -625,11 +662,11 @@ func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
-	rawFiles, err := s.driveClient.ListTrashed(r.Context())
+	rawFiles, err := prov.ListTrashed(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -647,11 +684,12 @@ func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRestoreTrash(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireReady(w, r); !ok {
+	_, prov, ok := s.requireProvider(w, r)
+	if !ok {
 		return
 	}
 	fileID := r.PathValue("id")
-	if err := s.driveClient.Restore(r.Context(), fileID); err != nil {
+	if err := prov.Restore(r.Context(), fileID); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -659,11 +697,12 @@ func (s *Server) handleRestoreTrash(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteTrashPermanent(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireReady(w, r); !ok {
+	_, prov, ok := s.requireProvider(w, r)
+	if !ok {
 		return
 	}
 	fileID := r.PathValue("id")
-	if err := s.driveClient.DeletePermanent(r.Context(), fileID); err != nil {
+	if err := prov.DeletePermanent(r.Context(), fileID); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -674,12 +713,12 @@ var srtTimeRe = regexp.MustCompile(`(\d{2}:\d{2}:\d{2}),(\d{3})`)
 
 // handleSubtitles decrypts an .srt or .vtt file and serves it as WebVTT for HTML5 <video>.
 func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
 	fileID := r.PathValue("id")
-	encStream, err := s.driveClient.DownloadRange(r.Context(), fileID, 0, -1)
+	encStream, err := prov.DownloadRange(r.Context(), fileID, 0, -1)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -703,7 +742,7 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 
 // handleEnsureFolderPath creates nested encrypted subfolders under parentId (for folder uploads).
 func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -717,7 +756,7 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 	}
 	curID := strings.TrimSpace(body.ParentID)
 	if curID == "" || curID == "root" {
-		rootID, err := s.driveClient.EnsureRootFolder(r.Context())
+		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -731,7 +770,7 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		encName := c.EncryptSegment(seg)
-		existing, err := s.driveClient.FindChildByName(r.Context(), curID, encName, true)
+		existing, err := prov.FindChildByName(r.Context(), curID, encName, true)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -739,7 +778,7 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 		if existing != nil {
 			curID = existing.ID
 		} else {
-			created, err := s.driveClient.CreateFolder(r.Context(), curID, encName)
+			created, err := prov.CreateFolder(r.Context(), curID, encName)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
@@ -752,7 +791,7 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 
 // handleDownloadZip streams multiple decrypted files/folders directly into a .zip response (zero temp disk).
 func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -793,7 +832,7 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 
 	var addItem func(fileID, prefix string)
 	addItem = func(fileID, prefix string) {
-		meta, err := s.driveClient.GetFile(r.Context(), fileID)
+		meta, err := prov.GetFile(r.Context(), fileID)
 		if err != nil {
 			return
 		}
@@ -803,7 +842,7 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 			zipPath = prefix + "/" + name
 		}
 		if meta.IsFolder() {
-			children, err := s.driveClient.ListChildren(r.Context(), meta.ID)
+			children, err := prov.ListChildren(r.Context(), meta.ID)
 			if err != nil {
 				return
 			}
@@ -812,7 +851,7 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		encStream, err := s.driveClient.DownloadRange(r.Context(), meta.ID, 0, -1)
+		encStream, err := prov.DownloadRange(r.Context(), meta.ID, 0, -1)
 		if err != nil {
 			return
 		}
@@ -842,19 +881,29 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("refresh") == "1" {
-		s.driveClient.InvalidateWalkCache()
+		for _, p := range s.mesh.Connected() {
+			p.InvalidateWalkCache()
+		}
 	}
-	rootID, err := s.driveClient.EnsureRootFolder(r.Context())
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
+	var items []VaultItem
+	folderCount := 0
+	for _, prov := range s.mesh.Connected() {
+		rootID, err := prov.EnsureRootFolder(r.Context())
+		if err != nil {
+			continue
+		}
+		entries, fc, err := prov.WalkVaultRecursive(r.Context(), rootID, 5000)
+		if err != nil {
+			continue
+		}
+		folderCount += fc
+		dec := s.decryptWalkEntries(c, entries, "", "")
+		for i := range dec {
+			dec[i].LocationID = prov.ID()
+			dec[i].LocationName = prov.Name()
+		}
+		items = append(items, dec...)
 	}
-	entries, folderCount, err := s.driveClient.WalkVaultRecursive(r.Context(), rootID, 5000)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	items := s.decryptWalkEntries(c, entries, "", "")
 
 	type catStat struct {
 		Category string `json:"category"`
@@ -887,7 +936,6 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(categories, func(i, j int) bool { return categories[i].Bytes > categories[j].Bytes })
 
-	// Top 15 largest files
 	largest := make([]VaultItem, len(items))
 	copy(largest, items)
 	sort.Slice(largest, func(i, j int) bool { return largest[i].Size > largest[j].Size })
@@ -895,7 +943,6 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		largest = largest[:15]
 	}
 
-	// Duplicate groups (2+ files with identical name & decrypted size)
 	type dupGroup struct {
 		Name        string      `json:"name"`
 		Size        int64       `json:"size"`
@@ -934,7 +981,7 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateFileContent encrypts edited text and overwrites an existing Drive file in-place.
 func (s *Server) handleUpdateFileContent(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.requireReady(w, r)
+	c, prov, ok := s.requireProvider(w, r)
 	if !ok {
 		return
 	}
@@ -951,7 +998,7 @@ func (s *Server) handleUpdateFileContent(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	df, err := s.driveClient.UpdateFileContent(r.Context(), fileID, encReader)
+	df, err := prov.UpdateFileContent(r.Context(), fileID, encReader)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -1061,7 +1108,12 @@ func (s *Server) handleHLSPlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fileID := r.PathValue("id")
-	playlist := fmt.Sprintf("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:14400\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:14400.0,\n/api/stream/%s\n#EXT-X-ENDLIST\n", fileID)
+	loc := r.URL.Query().Get("loc")
+	streamPath := "/api/stream/" + fileID
+	if loc != "" {
+		streamPath += "?loc=" + loc
+	}
+	playlist := fmt.Sprintf("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:14400\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:14400.0,\n%s\n#EXT-X-ENDLIST\n", streamPath)
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, strings.NewReader(playlist))

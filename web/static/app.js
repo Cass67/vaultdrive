@@ -1,8 +1,10 @@
-import { api } from "./api.js?v=10";
+import { api } from "./api.js?v=11";
 
 const state = {
   status: null,
   view: "drive", // drive | favorites | recent | videos | photos | audio | trash | insights | settings
+  activeLoc: "primary",
+  locations: [],
   layout: localStorage.getItem("vd_layout") || "grid",
   sortBy: localStorage.getItem("vd_sort") || "name-asc",
   breadcrumbs: [{ id: "root", name: "VaultDrive" }],
@@ -225,10 +227,11 @@ async function renderPreviewAt(index) {
   state.preview.index = i;
   const item = list[i];
 
+  const itemLoc = item.locationId || state.activeLoc;
   const modal = $("#preview-modal");
   const body = $("#preview-body");
-  const url = api.streamUrl(item.id, false);
-  const dlUrl = api.streamUrl(item.id, true);
+  const url = api.streamUrl(item.id, false, itemLoc);
+  const dlUrl = api.streamUrl(item.id, true, itemLoc);
 
   $("#preview-title").textContent = item.name;
   $("#preview-counter").textContent =
@@ -259,7 +262,7 @@ async function renderPreviewAt(index) {
   if (isVideo) {
     const sub = findSubtitleFor(item);
     const trackHTML = sub
-      ? `<track kind="subtitles" label="Subtitles" src="${api.subtitleUrl(sub.id)}" default />`
+      ? `<track kind="subtitles" label="Subtitles" src="${api.subtitleUrl(sub.id, itemLoc)}" default />`
       : "";
     const isTS = /\.(ts|m2ts|mts)$/i.test(item.name);
     body.innerHTML = `<video id="cinema-video" controls autoplay playsinline crossorigin="anonymous" ${isTS ? "" : `src="${url}"`}>${trackHTML}</video>`;
@@ -411,9 +414,15 @@ async function refreshStatus() {
   try {
     state.status = await api.getStatus();
     state.favoriteIds = new Set(state.status.favoriteIds || []);
+    state.locations = state.status.locations || [];
+    const activeObj = state.locations.find((l) => l.id === state.activeLoc);
+    if (!activeObj && state.locations.length > 0) {
+      state.activeLoc = state.locations[0].id;
+    }
     if (state.breadcrumbs.length === 1) {
+      const cur = state.locations.find((l) => l.id === state.activeLoc);
       state.breadcrumbs[0].name =
-        state.status.driveRootFolderName || "VaultDrive";
+        cur?.name || state.status.driveRootFolderName || "VaultDrive";
     }
     updateChrome();
     await renderView();
@@ -440,27 +449,61 @@ function updateChrome() {
     lockBtn.classList.add("hidden");
   }
 
-  // Quota & User
-  if (st.driveAbout) {
-    $("#user-chip").classList.remove("hidden");
-    $("#user-email").textContent = st.driveAbout.email;
+  // Pooled Mesh Quota & User
+  const usage = st.meshUsage || st.driveAbout?.storageUsage || 0;
+  const limit = st.meshLimit || st.driveAbout?.storageLimit || 0;
+  if (st.driveAbout || limit > 0) {
+    if (st.driveAbout?.email) {
+      $("#user-chip").classList.remove("hidden");
+      $("#user-email").textContent = st.driveAbout.email;
+    }
     const quotaBox = $("#quota-box");
     quotaBox.classList.remove("hidden");
+    const connCount = (state.locations || []).filter((l) => l.connected).length;
+    quotaBox.querySelector(".quota-label span").textContent =
+      connCount > 1 ? `Mesh (${connCount} drives)` : "Google Drive";
     const pct =
-      st.driveAbout.storageLimit > 0
-        ? Math.min(
-            100,
-            Math.round(
-              (st.driveAbout.storageUsage / st.driveAbout.storageLimit) * 100,
-            ),
-          )
-        : 0;
+      limit > 0 ? Math.min(100, Math.round((usage / limit) * 100)) : 0;
     $("#quota-text").textContent =
-      `${formatBytes(st.driveAbout.storageUsage)} / ${formatBytes(st.driveAbout.storageLimit)}`;
+      `${formatBytes(usage)} / ${formatBytes(limit)}`;
     $("#quota-bar").style.width = `${pct}%`;
   } else {
     $("#user-chip").classList.add("hidden");
     $("#quota-box").classList.add("hidden");
+  }
+
+  // Render Storage Mesh locations in sidebar
+  const meshList = $("#mesh-locations");
+  if (meshList) {
+    meshList.innerHTML = (state.locations || [])
+      .map(
+        (loc) => `
+      <button class="mesh-item ${state.view === "drive" && state.activeLoc === loc.id ? "active" : ""}" data-loc="${esc(loc.id)}" title="${esc(loc.name)}">
+        <span class="mesh-item-name">${loc.connected ? "🟢" : "🟡"} ${esc(loc.name)}</span>
+        <span class="mesh-tag">${esc(loc.kind)}</span>
+      </button>`,
+      )
+      .join("");
+    meshList.querySelectorAll("[data-loc]").forEach((btn) => {
+      btn.onclick = () => {
+        const loc = state.locations.find((l) => l.id === btn.dataset.loc);
+        if (!loc) return;
+        if (!loc.connected && loc.kind !== "s3" && loc.kind !== "webdav") {
+          window.location.href =
+            loc.id === "primary"
+              ? "/api/auth/google/start"
+              : `/api/locations/${encodeURIComponent(loc.id)}/oauth/start`;
+          return;
+        }
+        state.activeLoc = loc.id;
+        state.view = "drive";
+        state.breadcrumbs = [{ id: "root", name: loc.name }];
+        pushNavState();
+        closeMobileSidebar();
+        updateChrome();
+        loadAndRenderDrive();
+      };
+    });
   }
 
   // Search bar visibility
@@ -708,7 +751,14 @@ async function loadAndRenderDrive(forceRefresh = false) {
     if (isFavoritesView) {
       res = await api.listFavorites();
     } else if (isFolderView) {
-      res = await api.listFiles(current.id, "");
+      res = await api.listFiles(
+        current.id,
+        "",
+        "",
+        false,
+        false,
+        state.activeLoc,
+      );
     } else {
       res = await api.listFiles(
         "",
@@ -735,7 +785,7 @@ function renderThumbHTML(item) {
     item.size > 0 &&
     item.size <= 15 * 1024 * 1024
   ) {
-    return `<img loading="lazy" src="${api.streamUrl(item.id, false)}" alt="${esc(item.name)}" />`;
+    return `<img loading="lazy" src="${api.streamUrl(item.id, false, item.locationId || state.activeLoc)}" alt="${esc(item.name)}" />`;
   }
   // Video cards: show cached first-frame thumbnail or lazy-capture placeholder + play badge
   if (!item.isFolder && item.category === "video" && item.encrypted) {
@@ -869,11 +919,22 @@ function renderDriveUI() {
       </div>`
     : "";
 
+  const otherLocs = (state.locations || []).filter(
+    (l) => l.connected && l.id !== state.activeLoc,
+  );
+  const transferControls =
+    isFolderView && otherLocs.length > 0
+      ? `<select id="bulk-dst-loc" class="cinema-select">${otherLocs.map((l) => `<option value="${esc(l.id)}">→ ${esc(l.name)}</option>`).join("")}</select>
+         <button id="btn-bulk-copy-loc" class="btn btn-secondary btn-sm">📋 Copy to Drive</button>
+         <button id="btn-bulk-move-loc" class="btn btn-secondary btn-sm">↗️ Move to Drive</button>`
+      : "";
+
   const bulkBar =
     state.selectedIds.size > 0
       ? `<div class="bulk-bar">
         <span><b>${state.selectedIds.size}</b> item(s) selected ${isFolderView ? "· Drag onto any folder to move" : ""}</span>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          ${transferControls}
           <button id="btn-bulk-zip" class="btn btn-secondary btn-sm">⬇️ Download ZIP</button>
           <button id="btn-bulk-trash" class="btn btn-danger btn-sm">🗑️ Move to Trash</button>
           <button id="btn-bulk-clear" class="btn btn-ghost btn-sm">Clear</button>
@@ -1032,7 +1093,7 @@ function renderDriveUI() {
       if (!name) return;
       try {
         const parent = state.breadcrumbs[state.breadcrumbs.length - 1];
-        await api.createFolder(parent.id, name);
+        await api.createFolder(parent.id, name, state.activeLoc);
         toast(`Created folder "${name}"`);
         loadAndRenderDrive();
       } catch (err) {
@@ -1054,6 +1115,27 @@ function renderDriveUI() {
       state.selectedIds.clear();
       renderDriveUI();
     };
+  const runMeshTransfer = async (move) => {
+    const dstLoc = $("#bulk-dst-loc")?.value;
+    if (!dstLoc) return;
+    const ids = Array.from(state.selectedIds);
+    toast(
+      `${move ? "Moving" : "Copying"} ${ids.length} item(s) across cloud drives...`,
+    );
+    try {
+      await api.meshTransfer(state.activeLoc, dstLoc, ids, move);
+      state.selectedIds.clear();
+      toast(`${move ? "Moved" : "Copied"} ${ids.length} item(s) successfully!`);
+      await refreshStatus();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  const bulkCopyLoc = $("#btn-bulk-copy-loc");
+  if (bulkCopyLoc) bulkCopyLoc.onclick = () => runMeshTransfer(false);
+  const bulkMoveLoc = $("#btn-bulk-move-loc");
+  if (bulkMoveLoc) bulkMoveLoc.onclick = () => runMeshTransfer(true);
+
   const bulkZip = $("#btn-bulk-zip");
   if (bulkZip) {
     bulkZip.onclick = async () => {
@@ -1061,7 +1143,7 @@ function renderDriveUI() {
       bulkZip.disabled = true;
       bulkZip.textContent = "Streaming ZIP...";
       try {
-        await api.downloadZip(ids);
+        await api.downloadZip(ids, state.activeLoc);
         toast(`Downloaded ZIP (${ids.length} item(s))`);
       } catch (err) {
         toast(err.message, true);
@@ -1078,7 +1160,7 @@ function renderDriveUI() {
       if (!confirm(`Move ${ids.length} selected item(s) to Rubbish Bin?`))
         return;
       for (const id of ids) {
-        await api.deleteFile(id).catch(() => {});
+        await api.deleteFile(id, state.activeLoc).catch(() => {});
       }
       state.selectedIds.clear();
       toast(`Moved ${ids.length} item(s) to Rubbish Bin`);
@@ -1125,15 +1207,16 @@ function renderDriveUI() {
       const item = byId.get(btn.dataset.id);
       if (!item) return;
       const act = btn.dataset.act;
+      const loc = item.locationId || state.activeLoc;
       if (act === "share") {
         openShareModal(item);
       } else if (act === "download") {
-        window.location.href = api.streamUrl(item.id, true);
+        window.location.href = api.streamUrl(item.id, true, loc);
       } else if (act === "rename") {
         const next = await openPrompt("Rename", item.name, "Rename");
         if (!next || next === item.name) return;
         try {
-          await api.renameFile(item.id, next);
+          await api.renameFile(item.id, next, loc);
           toast("Renamed");
           loadAndRenderDrive();
         } catch (err) {
@@ -1142,7 +1225,7 @@ function renderDriveUI() {
       } else if (act === "delete") {
         if (!confirm(`Move "${item.name}" to Rubbish Bin?`)) return;
         try {
-          await api.deleteFile(item.id);
+          await api.deleteFile(item.id, loc);
           toast("Moved to Rubbish Bin");
           loadAndRenderDrive();
         } catch (err) {
@@ -1212,7 +1295,7 @@ async function handleMoveItems(ids, destFolderId, destName) {
   let moved = 0;
   for (const id of toMove) {
     try {
-      await api.moveFile(id, destFolderId);
+      await api.moveFile(id, destFolderId, state.activeLoc);
       moved++;
     } catch (err) {
       toast(err.message, true);
@@ -1514,21 +1597,30 @@ async function uploadStructuredEntries(entries) {
     for (const { file, dir } of entries) {
       let targetFolderId = folderCache.get(dir);
       if (!targetFolderId) {
-        const res = await api.ensureFolderPath(baseParent.id, dir);
+        const res = await api.ensureFolderPath(
+          baseParent.id,
+          dir,
+          state.activeLoc,
+        );
         targetFolderId = res.folderId;
         folderCache.set(dir, targetFolderId);
       }
-      await api.uploadFiles(targetFolderId, [file], (filePct) => {
-        const overall = Math.min(
-          100,
-          Math.round(((done + filePct / 100) / entries.length) * 100),
-        );
-        state.uploading = { percent: overall, count: entries.length };
-        const fill = mainEl.querySelector(".upload-banner .progress-fill");
-        const label = mainEl.querySelector(".upload-banner b");
-        if (fill) fill.style.width = `${overall}%`;
-        if (label) label.textContent = `${overall}%`;
-      });
+      await api.uploadFiles(
+        targetFolderId,
+        [file],
+        (filePct) => {
+          const overall = Math.min(
+            100,
+            Math.round(((done + filePct / 100) / entries.length) * 100),
+          );
+          state.uploading = { percent: overall, count: entries.length };
+          const fill = mainEl.querySelector(".upload-banner .progress-fill");
+          const label = mainEl.querySelector(".upload-banner b");
+          if (fill) fill.style.width = `${overall}%`;
+          if (label) label.textContent = `${overall}%`;
+        },
+        state.activeLoc,
+      );
       done++;
     }
     toast(`Encrypted & uploaded ${done} file(s)`);
@@ -1583,6 +1675,7 @@ function openShareModal(item) {
         item.id,
         Number($("#share-ttl").value) || 24,
         Number($("#share-max").value) || 0,
+        item.locationId || state.activeLoc,
       );
       $("#share-url-box").textContent = res.url;
       $("#share-result").classList.remove("hidden");
@@ -1838,7 +1931,76 @@ function closeMobileSidebar() {
   $("#sidebar-backdrop").classList.add("hidden");
 }
 
+function openAddLocationModal() {
+  const modal = $("#location-modal");
+  const form = $("#loc-form");
+  const kindSel = $("#loc-kind");
+  form.reset();
+  $("#loc-oauth-next").classList.add("hidden");
+  form.classList.remove("hidden");
+
+  const syncFields = () => {
+    const k = kindSel.value;
+    $("#loc-oauth-fields").classList.toggle(
+      "hidden",
+      k === "s3" || k === "webdav",
+    );
+    $("#loc-s3-fields").classList.toggle("hidden", k !== "s3");
+    $("#loc-webdav-fields").classList.toggle("hidden", k !== "webdav");
+  };
+  kindSel.onchange = syncFields;
+  syncFields();
+
+  modal.classList.remove("hidden");
+  const close = () => modal.classList.add("hidden");
+  $("#loc-close").onclick = close;
+  modal.onclick = (e) => {
+    if (e.target.id === "location-modal") close();
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const kind = String(fd.get("kind") || "");
+    const payload = {
+      kind,
+      name: String(fd.get("name") || "").trim(),
+      rootFolder: String(fd.get("rootFolder") || "VaultDrive").trim(),
+      clientId: String(fd.get("clientId") || "").trim(),
+      clientSecret: String(fd.get("clientSecret") || "").trim(),
+      endpoint:
+        kind === "webdav"
+          ? String(fd.get("davEndpoint") || "").trim()
+          : String(fd.get("endpoint") || "").trim(),
+      bucket: String(fd.get("bucket") || "").trim(),
+      region: String(fd.get("region") || "auto").trim(),
+      accessKey: String(fd.get("accessKey") || "").trim(),
+      secretKey: String(fd.get("secretKey") || "").trim(),
+      username: String(fd.get("username") || "").trim(),
+      password: String(fd.get("password") || ""),
+    };
+    try {
+      const res = await api.addLocation(payload);
+      if (res.oauthStartUrl) {
+        form.classList.add("hidden");
+        $("#loc-redirect-box").textContent = res.redirectUri || "";
+        $("#loc-oauth-btn").href = res.oauthStartUrl;
+        $("#loc-oauth-next").classList.remove("hidden");
+        toast("Location created — complete OAuth sign-in to connect");
+      } else {
+        close();
+        toast(`Added ${res.name} to Storage Mesh!`);
+        await refreshStatus();
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+}
+
 function initGlobalHandlers() {
+  const addLocBtn = $("#btn-add-location");
+  if (addLocBtn) addLocBtn.onclick = openAddLocationModal;
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => switchView(btn.dataset.view);
   });
@@ -1878,7 +2040,11 @@ function initGlobalHandlers() {
     btn.disabled = true;
     btn.textContent = "Encrypting & saving...";
     try {
-      await api.updateFileContent(item.id, ed.value);
+      await api.updateFileContent(
+        item.id,
+        ed.value,
+        item.locationId || state.activeLoc,
+      );
       state.preview.rawText = ed.value;
       toast(`Saved "${item.name}" encrypted to Google Drive`);
       $("#preview-body").innerHTML =

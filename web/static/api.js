@@ -24,8 +24,28 @@ async function request(path, options = {}) {
   return data;
 }
 
+function withLoc(path, loc) {
+  if (!loc || loc === "primary") return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}loc=${encodeURIComponent(loc)}`;
+}
+
 export const api = {
   getStatus: () => request("/api/status"),
+
+  listLocations: () => request("/api/locations"),
+  addLocation: (payload) =>
+    request("/api/locations", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  removeLocation: (id) =>
+    request(`/api/locations/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  meshTransfer: (srcLoc, dstLoc, ids, move = false, dstFolderId = "root") =>
+    request("/api/mesh/transfer", {
+      method: "POST",
+      body: JSON.stringify({ srcLoc, dstLoc, dstFolderId, ids, move }),
+    }),
 
   saveGoogleConfig: (clientId, clientSecret, driveRootFolderName) =>
     request("/api/auth/google/config", {
@@ -56,6 +76,7 @@ export const api = {
     view = "",
     globalSearch = false,
     refresh = false,
+    loc = "",
   ) => {
     const params = new URLSearchParams();
     if (parentId) params.set("parentId", parentId);
@@ -63,17 +84,18 @@ export const api = {
     if (view) params.set("view", view);
     if (globalSearch) params.set("global", "1");
     if (refresh) params.set("refresh", "1");
+    if (loc && loc !== "primary") params.set("loc", loc);
     return request(`/api/files?${params.toString()}`);
   },
 
-  ensureFolderPath: (parentId, path) =>
-    request("/api/folders/ensure", {
+  ensureFolderPath: (parentId, path, loc = "") =>
+    request(withLoc("/api/folders/ensure", loc), {
       method: "POST",
       body: JSON.stringify({ parentId, path }),
     }),
 
-  downloadZip: async (ids) => {
-    const res = await fetch("/api/download/zip", {
+  downloadZip: async (ids, loc = "") => {
+    const res = await fetch(withLoc("/api/download/zip", loc), {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -97,8 +119,8 @@ export const api = {
   getInsights: (refresh = false) =>
     request(`/api/insights${refresh ? "?refresh=1" : ""}`),
 
-  updateFileContent: (id, content) =>
-    request(`/api/files/${encodeURIComponent(id)}/content`, {
+  updateFileContent: (id, content, loc = "") =>
+    request(withLoc(`/api/files/${encodeURIComponent(id)}/content`, loc), {
       method: "PUT",
       body: JSON.stringify({ content }),
     }),
@@ -120,38 +142,43 @@ export const api = {
       body: JSON.stringify({ minutes }),
     }),
 
-  createShare: (fileId, ttlHours = 24, maxDownloads = 0) =>
+  createShare: (fileId, ttlHours = 24, maxDownloads = 0, locationId = "") =>
     request("/api/shares", {
       method: "POST",
-      body: JSON.stringify({ fileId, ttlHours, maxDownloads }),
+      body: JSON.stringify({ fileId, locationId, ttlHours, maxDownloads }),
     }),
   listShares: () => request("/api/shares"),
   revokeShare: (token) =>
     request(`/api/shares/${encodeURIComponent(token)}`, { method: "DELETE" }),
 
-  subtitleUrl: (id) => `/api/subtitles/${encodeURIComponent(id)}`,
+  subtitleUrl: (id, loc = "") =>
+    withLoc(`/api/subtitles/${encodeURIComponent(id)}`, loc),
 
-  moveFile: (id, newParentId) =>
-    request(`/api/files/${encodeURIComponent(id)}/move`, {
+  moveFile: (id, newParentId, loc = "") =>
+    request(withLoc(`/api/files/${encodeURIComponent(id)}/move`, loc), {
       method: "POST",
       body: JSON.stringify({ newParentId }),
     }),
 
-  listTrash: () => request("/api/trash"),
+  listTrash: (loc = "") => request(withLoc("/api/trash", loc)),
 
-  restoreTrash: (id) =>
-    request(`/api/trash/${encodeURIComponent(id)}/restore`, { method: "POST" }),
+  restoreTrash: (id, loc = "") =>
+    request(withLoc(`/api/trash/${encodeURIComponent(id)}/restore`, loc), {
+      method: "POST",
+    }),
 
-  deleteTrashPermanent: (id) =>
-    request(`/api/trash/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteTrashPermanent: (id, loc = "") =>
+    request(withLoc(`/api/trash/${encodeURIComponent(id)}`, loc), {
+      method: "DELETE",
+    }),
 
-  createFolder: (parentId, name) =>
-    request("/api/folders", {
+  createFolder: (parentId, name, loc = "") =>
+    request(withLoc("/api/folders", loc), {
       method: "POST",
       body: JSON.stringify({ parentId, name }),
     }),
 
-  uploadFiles: async (parentId, files, onProgress) => {
+  uploadFiles: async (parentId, files, onProgress, loc = "") => {
     const CHUNK_SIZE = 32 * 1024 * 1024; // 32 MiB chunks stay well under Cloudflare Tunnel's 100 MB request cap
     const fileArr = Array.from(files);
     const totalBytes = fileArr.reduce((acc, f) => acc + f.size, 0) || 1;
@@ -167,7 +194,7 @@ export const api = {
           const params = parentId
             ? `?parentId=${encodeURIComponent(parentId)}`
             : "";
-          xhr.open("POST", `/api/upload${params}`);
+          xhr.open("POST", withLoc(`/api/upload${params}`, loc));
           xhr.upload.onprogress = (ev) => {
             if (ev.lengthComputable && onProgress) {
               const cur = uploadedBytes + ev.loaded;
@@ -198,14 +225,17 @@ export const api = {
         });
         uploadedBytes += file.size;
       } else {
-        const { uploadId } = await request("/api/upload/session", {
-          method: "POST",
-          body: JSON.stringify({
-            parentId,
-            filename: file.name,
-            size: file.size,
-          }),
-        });
+        const { uploadId } = await request(
+          withLoc("/api/upload/session", loc),
+          {
+            method: "POST",
+            body: JSON.stringify({
+              parentId,
+              filename: file.name,
+              size: file.size,
+            }),
+          },
+        );
         for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
           const slice = file.slice(
             offset,
@@ -247,15 +277,20 @@ export const api = {
     return { uploaded: results };
   },
 
-  streamUrl: (id, download = false) =>
-    `/api/stream/${encodeURIComponent(id)}${download ? "?download=1" : ""}`,
+  streamUrl: (id, download = false, loc = "") => {
+    let u = `/api/stream/${encodeURIComponent(id)}`;
+    if (download) u += "?download=1";
+    return withLoc(u, loc);
+  },
 
-  renameFile: (id, name) =>
-    request(`/api/files/${encodeURIComponent(id)}`, {
+  renameFile: (id, name, loc = "") =>
+    request(withLoc(`/api/files/${encodeURIComponent(id)}`, loc), {
       method: "PATCH",
       body: JSON.stringify({ name }),
     }),
 
-  deleteFile: (id) =>
-    request(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteFile: (id, loc = "") =>
+    request(withLoc(`/api/files/${encodeURIComponent(id)}`, loc), {
+      method: "DELETE",
+    }),
 };
