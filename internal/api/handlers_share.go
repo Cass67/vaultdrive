@@ -61,6 +61,7 @@ type ShareLink struct {
 	ExpiresAt    time.Time `json:"expiresAt"`
 	MaxDownloads int       `json:"maxDownloads"` // 0 = unlimited
 	Downloads    int       `json:"downloads"`
+	Plain        bool      `json:"plain,omitempty"`
 }
 
 type shareStore struct {
@@ -140,6 +141,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		LocationID   string `json:"locationId"`
 		TTLHours     int    `json:"ttlHours"`
 		MaxDownloads int    `json:"maxDownloads"`
+		Plain        bool   `json:"plain"`
 	}
 	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.FileID) == "" {
 		writeError(w, http.StatusBadRequest, "fileId is required")
@@ -166,16 +168,25 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "only individual files can be shared")
 		return
 	}
+	plain := body.Plain || s.isPlainReq(r, prov.ID())
+	if !plain {
+		if _, nonceErr := prov.GetFileNonce(r.Context(), meta.ID); nonceErr != nil {
+			plain = true
+		}
+	}
 	plainName := meta.Name
-	if c.NameMode() == crypt.NameModeStandard {
+	if !plain && c.NameMode() == crypt.NameModeStandard {
 		if dec, err := c.DecryptSegment(meta.Name); err == nil {
 			plainName = dec
 		}
 	}
-	plainSize, err := crypt.DecryptedSize(meta.Size)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "file is not a valid encrypted file")
-		return
+	plainSize := meta.Size
+	if !plain {
+		if ps, err := crypt.DecryptedSize(meta.Size); err == nil {
+			plainSize = ps
+		} else {
+			plain = true
+		}
 	}
 	mimeType, cat := detectMimeAndCategory(plainName)
 
@@ -188,6 +199,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		Category:     cat,
 		ExpiresAt:    time.Now().UTC().Add(time.Duration(body.TTLHours) * time.Hour),
 		MaxDownloads: body.MaxDownloads,
+		Plain:        plain,
 	})
 	baseURL := strings.TrimRight(s.store.Env().BaseURL, "/")
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -269,10 +281,14 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	plainSize, err := crypt.DecryptedSize(meta.Size)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "invalid encrypted file")
-		return
+	plainSize := meta.Size
+	if !link.Plain {
+		var decErr error
+		plainSize, decErr = crypt.DecryptedSize(meta.Size)
+		if decErr != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid encrypted file")
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", link.MimeType)
@@ -282,6 +298,12 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 		s.shares.recordDownload(tok)
 	} else {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": link.Name}))
+	}
+
+	if plainSize == 0 {
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 
 	start, end := int64(0), plainSize-1
@@ -295,6 +317,24 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 		}
 		start, end = sVal, eVal
 		isRange = true
+	}
+
+	if link.Plain {
+		rawStream, err := prov.DownloadRange(r.Context(), link.FileID, start, end)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		defer func() { _ = rawStream.Close() }()
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		if isRange {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, plainSize))
+			w.WriteHeader(http.StatusPartialContent)
+		} else {
+			w.WriteHeader(http.StatusOK)
+		}
+		_, _ = io.Copy(w, rawStream)
+		return
 	}
 
 	nonce, err := prov.GetFileNonce(r.Context(), link.FileID)

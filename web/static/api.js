@@ -184,7 +184,13 @@ export const api = {
   createShare: (fileId, ttlHours = 24, maxDownloads = 0, locationId = "") =>
     request("/api/shares", {
       method: "POST",
-      body: JSON.stringify({ fileId, locationId, ttlHours, maxDownloads }),
+      body: JSON.stringify({
+        fileId,
+        locationId,
+        ttlHours,
+        maxDownloads,
+        plain: plainMode,
+      }),
     }),
   listShares: () => request("/api/shares"),
   revokeShare: (token) =>
