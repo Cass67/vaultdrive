@@ -178,7 +178,21 @@ body {
   background: rgba(16, 185, 129, 0.14);
   color: #fff;
 }
+.mesh-item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
 .mesh-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mesh-item-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=16";
+import { api } from "./api.js?v=17";
 
 const state = {
   status: null,
@@ -449,24 +449,59 @@ function updateChrome() {
     lockBtn.classList.add("hidden");
   }
 
-  // Pooled Mesh Quota & User
-  const usage = st.meshUsage || st.driveAbout?.storageUsage || 0;
-  const limit = st.meshLimit || st.driveAbout?.storageLimit || 0;
-  if (st.driveAbout || limit > 0) {
-    if (st.driveAbout?.email) {
+  // Active Drive & Pooled Mesh Quota & User
+  const activeLocObj = (state.locations || []).find(
+    (l) => l.id === state.activeLoc,
+  );
+  const activeAbout =
+    activeLocObj?.about ||
+    (state.activeLoc === "primary" ? st.driveAbout : null);
+  const meshUsage = st.meshUsage || st.driveAbout?.storageUsage || 0;
+  const meshLimit = st.meshLimit || st.driveAbout?.storageLimit || 0;
+  const displayUsage = activeAbout?.storageLimit
+    ? activeAbout.storageUsage || 0
+    : meshUsage;
+  const displayLimit = activeAbout?.storageLimit
+    ? activeAbout.storageLimit
+    : meshLimit;
+  if (st.driveAbout || displayLimit > 0) {
+    if (activeAbout?.email || st.driveAbout?.email) {
       $("#user-chip").classList.remove("hidden");
-      $("#user-email").textContent = st.driveAbout.email;
+      $("#user-email").textContent = activeAbout?.email || st.driveAbout.email;
     }
     const quotaBox = $("#quota-box");
     quotaBox.classList.remove("hidden");
     const connCount = (state.locations || []).filter((l) => l.connected).length;
-    quotaBox.querySelector(".quota-label span").textContent =
-      connCount > 1 ? `Mesh (${connCount} drives)` : "Google Drive";
+    const labelText = activeAbout?.storageLimit
+      ? activeLocObj?.name || "Google Drive"
+      : connCount > 1
+        ? `Mesh (${connCount} drives)`
+        : "Google Drive";
+    const freeBytes = Math.max(0, displayLimit - displayUsage);
+    quotaBox.querySelector(".quota-label span").textContent = labelText;
     const pct =
-      limit > 0 ? Math.min(100, Math.round((usage / limit) * 100)) : 0;
+      displayLimit > 0
+        ? Math.min(100, Math.round((displayUsage / displayLimit) * 100))
+        : 0;
     $("#quota-text").textContent =
-      `${formatBytes(usage)} / ${formatBytes(limit)}`;
+      displayLimit > 0
+        ? `${formatBytes(displayUsage)} / ${formatBytes(displayLimit)} (${formatBytes(freeBytes)} free)`
+        : formatBytes(displayUsage);
     $("#quota-bar").style.width = `${pct}%`;
+    let pooledEl = $("#quota-pooled");
+    if (!pooledEl) {
+      pooledEl = document.createElement("div");
+      pooledEl.id = "quota-pooled";
+      pooledEl.style.cssText =
+        "font-size:11px;color:var(--text-muted);margin-top:6px;";
+      quotaBox.appendChild(pooledEl);
+    }
+    if (connCount > 1 && meshLimit > 0 && activeAbout?.storageLimit) {
+      pooledEl.textContent = `Mesh total (${connCount} drives): ${formatBytes(meshUsage)} / ${formatBytes(meshLimit)}`;
+      pooledEl.classList.remove("hidden");
+    } else {
+      pooledEl.classList.add("hidden");
+    }
   } else {
     $("#user-chip").classList.add("hidden");
     $("#quota-box").classList.add("hidden");
@@ -482,10 +517,19 @@ function updateChrome() {
           loc.kind === "dropbox" ||
           loc.kind === "gdrive" ||
           loc.kind === "onedrive";
+        const lim = loc.about?.storageLimit || 0;
+        const use = loc.about?.storageUsage || 0;
+        const sub =
+          lim > 0
+            ? `<div class="mesh-item-sub">${formatBytes(Math.max(0, lim - use))} free · ${formatBytes(lim)}</div>`
+            : "";
         return `
       <div class="mesh-row">
         <button class="mesh-item ${state.view === "drive" && state.activeLoc === loc.id ? "active" : ""}" data-loc="${esc(loc.id)}" title="${esc(loc.name)}">
-          <span class="mesh-item-name">${loc.connected ? "🟢" : "🟡"} ${esc(loc.name)}</span>
+          <div class="mesh-item-main">
+            <span class="mesh-item-name">${loc.connected ? "🟢" : "🟡"} ${esc(loc.name)}</span>
+            ${sub}
+          </div>
           <span class="mesh-tag">${esc(loc.kind)}</span>
         </button>
         ${!isPrimary && isOAuth ? `<button class="mesh-act-btn" data-reauth-loc="${esc(loc.id)}" title="Re-authorize ${esc(loc.name)}">↻</button>` : ""}
