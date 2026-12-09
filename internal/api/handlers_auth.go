@@ -36,7 +36,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	vaultInitialized := st.VaultCheckToken != ""
 	authed := s.isAuthenticated(r)
 
-	// Never leak Drive email, quota, MEGA email, or migration logs to unauthenticated browsers!
+	// Never leak Drive email or quota to unauthenticated browsers!
 	if vaultInitialized && !authed {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"googleConfigured":    googleConfigured,
@@ -45,8 +45,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			"vaultInitialized":    true,
 			"vaultUnlocked":       false,
 			"nameEncryptionMode":  st.NameEncryptionMode,
-			"mega":                map[string]any{"loggedIn": false},
-			"migration":           map[string]any{"state": "idle", "logs": []any{}},
 		})
 		return
 	}
@@ -56,21 +54,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		if a, err := s.driveClient.About(r.Context()); err == nil {
 			about = a
 		}
-	}
-
-	var megaStats map[string]any
-	if authed && s.megaClient.IsLoggedIn() {
-		files, folders, totalBytes := s.megaClient.SummaryStats("")
-		megaStats = map[string]any{
-			"loggedIn":    true,
-			"email":       s.megaClient.Email(),
-			"rootId":      s.megaClient.RootID(),
-			"fileCount":   files,
-			"folderCount": folders,
-			"totalBytes":  totalBytes,
-		}
-	} else {
-		megaStats = map[string]any{"loggedIn": false}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -84,8 +67,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"nameEncryptionMode":  st.NameEncryptionMode,
 		"favoriteIds":         st.FavoriteIDs,
 		"autoLockMinutes":     s.sec.autoLockMinutes(),
-		"mega":                megaStats,
-		"migration":           s.migrator.Snapshot(),
 	})
 }
 

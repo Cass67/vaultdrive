@@ -14,7 +14,6 @@ import (
 	"github.com/Cass67/vaultdrive/internal/api"
 	"github.com/Cass67/vaultdrive/internal/config"
 	"github.com/Cass67/vaultdrive/internal/drive"
-	"github.com/Cass67/vaultdrive/internal/mega"
 	"github.com/Cass67/vaultdrive/web"
 )
 
@@ -42,9 +41,7 @@ func main() {
 	}
 
 	driveClient := drive.NewClient(store)
-	megaClient := mega.NewClient()
-	migrator := mega.NewMigrator(megaClient, driveClient)
-	srv := api.NewServer(store, driveClient, megaClient, migrator, webFS)
+	srv := api.NewServer(store, driveClient, webFS)
 
 	httpServer := &http.Server{
 		Addr:              ":" + env.Port,

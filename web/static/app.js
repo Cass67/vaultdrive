@@ -1,8 +1,8 @@
-import { api } from "./api.js?v=9";
+import { api } from "./api.js?v=10";
 
 const state = {
   status: null,
-  view: "drive", // drive | favorites | recent | videos | photos | audio | trash | insights | migrate | settings
+  view: "drive", // drive | favorites | recent | videos | photos | audio | trash | insights | settings
   layout: localStorage.getItem("vd_layout") || "grid",
   sortBy: localStorage.getItem("vd_sort") || "name-asc",
   breadcrumbs: [{ id: "root", name: "VaultDrive" }],
@@ -19,14 +19,6 @@ const state = {
     tsPlayer: null,
     rawText: "",
   },
-  megaCrumbs: [{ id: "", name: "MEGA Cloud Drive" }],
-  megaTree: null,
-  megaSelected: new Set(),
-  clipboard: null, // { ids: string[], label: string }
-  destCrumbs: [{ id: "root", name: "VaultDrive" }],
-  destFiles: [],
-  migration: null,
-  sseClose: null,
 };
 
 const videoThumbCache = new Map(); // id -> dataURL | 'fail'
@@ -418,7 +410,6 @@ function closePreview(fromPopstate = false) {
 async function refreshStatus() {
   try {
     state.status = await api.getStatus();
-    state.migration = state.status.migration;
     state.favoriteIds = new Set(state.status.favoriteIds || []);
     if (state.breadcrumbs.length === 1) {
       state.breadcrumbs[0].name =
@@ -472,10 +463,6 @@ function updateChrome() {
     $("#quota-box").classList.add("hidden");
   }
 
-  // Live migration badge
-  const isRunning = state.migration && state.migration.state === "running";
-  $("#nav-migrate-badge").classList.toggle("hidden", !isRunning);
-
   // Search bar visibility
   const fileViews = new Set([
     "drive",
@@ -503,7 +490,6 @@ function updateChrome() {
     audio: "Audio",
     trash: "Rubbish Bin",
     insights: "Storage & Duplicates",
-    migrate: "MEGA → Google Drive Migrator",
     settings: "Vault & Settings",
   };
   $("#page-title").textContent = titles[state.view] || "VaultDrive";
@@ -518,7 +504,7 @@ async function renderView() {
     return;
   }
 
-  // Onboarding gates for Drive & Migrate
+  // Onboarding gates
   if (!st.googleConfigured) {
     renderGoogleSetup();
     return;
@@ -532,10 +518,6 @@ async function renderView() {
     return;
   }
 
-  if (state.view === "migrate") {
-    await renderMigrateHub();
-    return;
-  }
   if (state.view === "trash") {
     await loadAndRenderTrash();
     return;
@@ -905,8 +887,7 @@ function renderDriveUI() {
       <div class="empty-state">
         <div class="empty-icon">🔒☁️</div>
         <div style="font-size:16px;font-weight:600;color:var(--text);margin-bottom:6px;">No encrypted items here yet</div>
-        <div style="font-size:13px;margin-bottom:18px;">Drag &amp; drop files or entire folders here, upload from your device, or import via rclone / MEGA.</div>
-        ${isFolderView ? `<button id="btn-empty-migrate" class="btn btn-primary btn-sm">⚡ Open MEGA Migrator</button>` : ""}
+        <div style="font-size:13px;margin-bottom:18px;">Drag &amp; drop files or entire folders here, upload from your device, or sync via rclone.</div>
       </div>`;
   } else if (state.layout === "grid") {
     bodyHTML = `<div class="file-grid">
@@ -1065,8 +1046,6 @@ function renderDriveUI() {
     renderDriveUI();
   };
   $("#btn-refresh").onclick = () => loadAndRenderDrive(true);
-  const emptyMig = $("#btn-empty-migrate");
-  if (emptyMig) emptyMig.onclick = () => switchView("migrate");
 
   // Bulk bar actions
   const bulkClear = $("#btn-bulk-clear");
@@ -1583,454 +1562,6 @@ async function handleUploadFiles(fileList) {
   }
 }
 
-// --- Dual-Pane MEGA <-> Encrypted Google Drive Transfer Hub ---
-
-async function loadDestPane() {
-  const cur = state.destCrumbs[state.destCrumbs.length - 1];
-  try {
-    const res = await api.listFiles(cur.id, "");
-    if (cur.id === "root") cur.id = res.parentId;
-    if (state.destCrumbs.length === 1 && state.status?.driveRootFolderName) {
-      state.destCrumbs[0].name = state.status.driveRootFolderName;
-    }
-    state.destFiles = res.items || [];
-  } catch {
-    state.destFiles = [];
-  }
-}
-
-async function copyMegaIdsToDrive(ids, destFolderId, label) {
-  if (!ids || ids.length === 0) return;
-  try {
-    await api.startMigration("", destFolderId, ids);
-    toast(
-      `Copying ${label || `${ids.length} item(s)`} → Encrypted Google Drive`,
-    );
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
-
-async function renderMigrateHub() {
-  const mega = state.status.mega || { loggedIn: false };
-  if (mega.loggedIn && !state.megaTree) {
-    try {
-      const cur = state.megaCrumbs[state.megaCrumbs.length - 1];
-      state.megaTree = await api.megaTree(cur.id);
-    } catch {}
-  }
-  if (state.destFiles.length === 0 && state.destCrumbs[0].id === "root") {
-    await loadDestPane();
-  }
-
-  const prog = state.migration || { state: "idle", logs: [] };
-  const pct =
-    prog.totalBytes > 0
-      ? Math.min(
-          100,
-          Math.round((prog.transferredBytes / prog.totalBytes) * 100),
-        )
-      : 0;
-  const isRunning = prog.state === "running";
-  const destCur = state.destCrumbs[state.destCrumbs.length - 1];
-
-  const leftCard = !mega.loggedIn
-    ? `<div class="card">
-        <h2>1. Connect MEGA</h2>
-        <p class="muted">Sign in to MEGA so you can drag &amp; drop or copy/paste files straight into your encrypted Google Drive.</p>
-        <form id="mega-login-form">
-          <div class="field">
-            <label>MEGA Email</label>
-            <input class="input" name="email" type="email" required />
-          </div>
-          <div class="field">
-            <label>MEGA Password</label>
-            <input class="input" name="password" type="password" required />
-          </div>
-          <div class="field">
-            <label>2FA Code (only if enabled on MEGA)</label>
-            <input class="input" name="mfaCode" placeholder="6-digit authenticator code" />
-          </div>
-          <button type="submit" class="btn btn-primary full-width">Sign in to MEGA</button>
-        </form>
-      </div>`
-    : `<div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-          <h2 style="margin:0;">🔴 MEGA</h2>
-          <div style="display:flex;gap:6px;">
-            <button id="btn-mega-selall" class="btn btn-ghost btn-sm">Select All</button>
-            <button id="btn-mega-logout" class="btn btn-ghost btn-sm">Disconnect</button>
-          </div>
-        </div>
-        <p class="muted" style="margin-bottom:8px;font-size:12px;">
-          <b>${esc(mega.email)}</b> · Drag any item(s) to Google Drive on the right, or click Copy &amp; Paste.
-        </p>
-        <div class="breadcrumbs" style="margin-bottom:4px;">
-          ${state.megaCrumbs
-            .map(
-              (c, idx) => `
-            ${idx > 0 ? '<span class="crumb-sep">/</span>' : ""}
-            <button class="crumb ${idx === state.megaCrumbs.length - 1 ? "current" : ""}" data-mcrumb="${idx}">${esc(c.name)}</button>
-          `,
-            )
-            .join("")}
-        </div>
-        <div class="mega-list" id="mega-source-list">
-          ${
-            (state.megaTree?.items || [])
-              .map((n) => {
-                const checked = state.megaSelected.has(n.id);
-                return `
-            <div class="mega-row ${checked ? "selected" : ""}" draggable="true" data-mid="${esc(n.id)}" data-mtype="${n.type}" data-mname="${esc(n.name)}">
-              <div class="mega-row-left">
-                <input type="checkbox" class="mega-chk" data-chk="${esc(n.id)}" ${checked ? "checked" : ""} />
-                <span>${n.type === 1 ? "📁" : "📄"}</span>
-                <span class="mega-row-name" title="${esc(n.name)}">${esc(n.name)}</span>
-              </div>
-              <span style="color:var(--text-muted);font-size:12px;flex-shrink:0;">${n.type === 1 ? "Folder" : formatBytes(n.size)}</span>
-            </div>`;
-              })
-              .join("") ||
-            '<div style="padding:24px;text-align:center;color:var(--text-muted);">Empty folder</div>'
-          }
-        </div>
-        <div class="pane-bar">
-          <button id="btn-mega-copy" class="btn btn-secondary btn-sm" ${state.megaSelected.size === 0 ? "disabled" : ""}>
-            📋 Copy Selected (${state.megaSelected.size})
-          </button>
-          <button id="btn-start-migrate" class="btn btn-primary btn-sm" ${isRunning ? "disabled" : ""}>
-            ⚡ Copy Entire Folder →
-          </button>
-        </div>
-      </div>`;
-
-  const rightCard = `
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-        <h2 style="margin:0;">🔒 Google Drive Vault</h2>
-        <div style="display:flex;gap:6px;">
-          <button id="btn-dest-mkdir" class="btn btn-ghost btn-sm">📁 New Folder</button>
-          <button id="btn-dest-refresh" class="btn btn-ghost btn-sm">↻</button>
-        </div>
-      </div>
-      <p class="muted" style="margin-bottom:8px;font-size:12px;">
-        Drop MEGA files/folders anywhere below (or onto a specific folder) to encrypt &amp; copy them here.
-      </p>
-      <div class="breadcrumbs" style="margin-bottom:4px;">
-        ${state.destCrumbs
-          .map(
-            (c, idx) => `
-          ${idx > 0 ? '<span class="crumb-sep">/</span>' : ""}
-          <button class="crumb ${idx === state.destCrumbs.length - 1 ? "current" : ""}" data-dcrumb="${idx}">${esc(c.name)}</button>
-        `,
-          )
-          .join("")}
-      </div>
-      <div class="mega-list" id="drive-drop-list" data-dest-id="${esc(destCur.id)}">
-        ${
-          state.destFiles
-            .map(
-              (item) => `
-          <div class="mega-row ${item.isFolder ? "drive-folder-drop" : ""}" data-did="${esc(item.id)}" data-dfolder="${item.isFolder ? "1" : "0"}" data-dname="${esc(item.name)}">
-            <div class="mega-row-left">
-              <span>${iconFor(item)}</span>
-              <span class="mega-row-name" title="${esc(item.name)}">${esc(item.name)}</span>
-            </div>
-            <span style="color:var(--text-muted);font-size:12px;flex-shrink:0;">${item.isFolder ? "Drop or open" : formatBytes(item.size)}</span>
-          </div>
-        `,
-            )
-            .join("") ||
-          '<div style="padding:36px;text-align:center;color:var(--text-muted);">Drop MEGA files or folders here</div>'
-        }
-      </div>
-      <div class="pane-bar">
-        ${
-          state.clipboard
-            ? `<span class="clipboard-pill">📋 Ready: ${esc(state.clipboard.label)}</span>
-             <button id="btn-drive-paste" class="btn btn-primary btn-sm" ${isRunning ? "disabled" : ""}>📥 Paste Here</button>`
-            : `<span style="font-size:12px;color:var(--text-muted);">Tip: Drag from MEGA or use Copy (⌘C) &amp; Paste (⌘V)</span>`
-        }
-      </div>
-    </div>
-  `;
-
-  const monitorCard = `
-    <div class="card" style="margin-top:20px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h2 style="margin:0;font-size:16px;">Transfer Activity</h2>
-        <div style="display:flex;align-items:center;gap:8px;">
-          ${isRunning ? `<button id="btn-cancel-migrate" class="btn btn-danger btn-sm">Stop</button>` : ""}
-          <span class="enc-tag" style="text-transform:uppercase;">${esc(prog.state || "idle")}</span>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
-        <span>${esc(prog.currentFile || (isRunning ? "Preparing..." : "Idle — drag or paste items to start"))}</span>
-        <b>${pct}% · ${formatBytes(prog.bytesPerSec || 0)}/s</b>
-      </div>
-      <div class="progress-track" style="height:8px;margin-bottom:12px;">
-        <div class="progress-fill" style="width:${pct}%"></div>
-      </div>
-      <div class="stat-row" style="margin:0 0 12px;">
-        <div class="stat-tile"><div class="stat-val">${prog.completedFiles || 0} / ${prog.totalFiles || 0}</div><div class="stat-lbl">Copied</div></div>
-        <div class="stat-tile"><div class="stat-val">${prog.skippedFiles || 0}</div><div class="stat-lbl">Skipped</div></div>
-        <div class="stat-tile"><div class="stat-val">${prog.failedFiles || 0}</div><div class="stat-lbl">Failed</div></div>
-        <div class="stat-tile"><div class="stat-val">${formatBytes(prog.transferredBytes || 0)}</div><div class="stat-lbl">Transferred</div></div>
-      </div>
-      <div class="log-box" style="height:140px;">
-        ${
-          (prog.logs || [])
-            .slice()
-            .reverse()
-            .map(
-              (l) => `
-          <div class="log-line ${esc(l.level)}">[${esc(l.time)}] ${esc(l.message)}</div>
-        `,
-            )
-            .join("") ||
-          '<div class="log-line skip">Existing files with matching encrypted size are skipped automatically.</div>'
-        }
-      </div>
-    </div>
-  `;
-
-  mainEl.innerHTML = `<div class="migrate-grid">${leftCard}${rightCard}</div>${monitorCard}`;
-
-  // Wire MEGA login
-  const loginForm = $("#mega-login-form");
-  if (loginForm) {
-    loginForm.onsubmit = async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const btn = e.target.querySelector('button[type="submit"]');
-      btn.disabled = true;
-      btn.textContent = "Signing in & decrypting MEGA tree...";
-      try {
-        await api.megaLogin(
-          fd.get("email"),
-          fd.get("password"),
-          fd.get("mfaCode"),
-        );
-        state.megaCrumbs = [{ id: "", name: "MEGA Cloud Drive" }];
-        state.megaTree = null;
-        state.megaSelected.clear();
-        toast("Connected to MEGA");
-        await refreshStatus();
-      } catch (err) {
-        toast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = "Sign in to MEGA";
-      }
-    };
-  }
-
-  const logoutBtn = $("#btn-mega-logout");
-  if (logoutBtn) {
-    logoutBtn.onclick = async () => {
-      await api.megaLogout();
-      state.megaTree = null;
-      state.megaSelected.clear();
-      state.clipboard = null;
-      await refreshStatus();
-    };
-  }
-
-  const selAllBtn = $("#btn-mega-selall");
-  if (selAllBtn) {
-    selAllBtn.onclick = () => {
-      const items = state.megaTree?.items || [];
-      if (state.megaSelected.size === items.length) {
-        state.megaSelected.clear();
-      } else {
-        items.forEach((n) => state.megaSelected.add(n.id));
-      }
-      renderMigrateHub();
-    };
-  }
-
-  mainEl.querySelectorAll("[data-mcrumb]").forEach((btn) => {
-    btn.onclick = async () => {
-      const idx = Number(btn.dataset.mcrumb);
-      state.megaCrumbs = state.megaCrumbs.slice(0, idx + 1);
-      state.megaSelected.clear();
-      state.megaTree = await api.megaTree(
-        state.megaCrumbs[state.megaCrumbs.length - 1].id,
-      );
-      renderMigrateHub();
-    };
-  });
-
-  // Wire MEGA rows: checkbox select, double-click/click folder to open, and HTML5 dragstart!
-  mainEl.querySelectorAll("#mega-source-list .mega-row").forEach((row) => {
-    const id = row.dataset.mid;
-    const isFolder = Number(row.dataset.mtype) === 1;
-    const name = row.dataset.mname;
-    const chk = row.querySelector(".mega-chk");
-
-    chk.onclick = (e) => {
-      e.stopPropagation();
-      if (chk.checked) state.megaSelected.add(id);
-      else state.megaSelected.delete(id);
-      renderMigrateHub();
-    };
-
-    row.onclick = async () => {
-      if (isFolder) {
-        state.megaCrumbs.push({ id, name });
-        state.megaSelected.clear();
-        state.megaTree = await api.megaTree(id);
-        renderMigrateHub();
-      } else {
-        if (state.megaSelected.has(id)) state.megaSelected.delete(id);
-        else state.megaSelected.add(id);
-        renderMigrateHub();
-      }
-    };
-
-    row.ondragstart = (e) => {
-      const ids =
-        state.megaSelected.has(id) && state.megaSelected.size > 0
-          ? Array.from(state.megaSelected)
-          : [id];
-      const label = ids.length === 1 ? name : `${ids.length} MEGA items`;
-      e.dataTransfer.setData(
-        "application/x-vaultdrive-mega",
-        JSON.stringify({ ids, label }),
-      );
-      e.dataTransfer.effectAllowed = "copy";
-    };
-  });
-
-  const copyBtn = $("#btn-mega-copy");
-  if (copyBtn) {
-    copyBtn.onclick = () => {
-      if (state.megaSelected.size === 0) return;
-      const ids = Array.from(state.megaSelected);
-      state.clipboard = { ids, label: `${ids.length} item(s) from MEGA` };
-      toast(
-        `Copied ${ids.length} item(s) — click "Paste Here" on Google Drive`,
-      );
-      renderMigrateHub();
-    };
-  }
-
-  const startBtn = $("#btn-start-migrate");
-  if (startBtn) {
-    startBtn.onclick = async () => {
-      try {
-        const cur = state.megaCrumbs[state.megaCrumbs.length - 1];
-        await api.startMigration(cur.id, destCur.id);
-        toast(`Copying entire folder → ${destCur.name}`);
-      } catch (err) {
-        toast(err.message, true);
-      }
-    };
-  }
-
-  // Wire Google Drive destination pane (breadcrumbs, open folder, new folder, drop zone, paste)
-  mainEl.querySelectorAll("[data-dcrumb]").forEach((btn) => {
-    btn.onclick = async () => {
-      const idx = Number(btn.dataset.dcrumb);
-      state.destCrumbs = state.destCrumbs.slice(0, idx + 1);
-      await loadDestPane();
-      renderMigrateHub();
-    };
-  });
-
-  $("#btn-dest-refresh").onclick = async () => {
-    await loadDestPane();
-    renderMigrateHub();
-  };
-
-  $("#btn-dest-mkdir").onclick = async () => {
-    const name = await openPrompt(
-      "New Encrypted Folder in Google Drive",
-      "",
-      "Create",
-    );
-    if (!name) return;
-    try {
-      await api.createFolder(destCur.id, name);
-      await loadDestPane();
-      renderMigrateHub();
-    } catch (err) {
-      toast(err.message, true);
-    }
-  };
-
-  const pasteBtn = $("#btn-drive-paste");
-  if (pasteBtn) {
-    pasteBtn.onclick = () => {
-      if (!state.clipboard) return;
-      copyMegaIdsToDrive(
-        state.clipboard.ids,
-        destCur.id,
-        state.clipboard.label,
-      );
-    };
-  }
-
-  const dropList = $("#drive-drop-list");
-  dropList.ondragover = (e) => {
-    if (e.dataTransfer.types.includes("application/x-vaultdrive-mega")) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-      dropList.classList.add("drop-active");
-    }
-  };
-  dropList.ondragleave = (e) => {
-    if (!dropList.contains(e.relatedTarget))
-      dropList.classList.remove("drop-active");
-  };
-  dropList.ondrop = (e) => {
-    const raw = e.dataTransfer.getData("application/x-vaultdrive-mega");
-    if (!raw) return;
-    e.preventDefault();
-    dropList.classList.remove("drop-active");
-    const payload = JSON.parse(raw);
-    copyMegaIdsToDrive(payload.ids, destCur.id, payload.label);
-  };
-
-  mainEl.querySelectorAll("#drive-drop-list .mega-row").forEach((row) => {
-    const isFolder = row.dataset.dfolder === "1";
-    const did = row.dataset.did;
-    const dname = row.dataset.dname;
-    if (isFolder) {
-      row.onclick = async () => {
-        state.destCrumbs.push({ id: did, name: dname });
-        await loadDestPane();
-        renderMigrateHub();
-      };
-      row.ondragover = (e) => {
-        if (e.dataTransfer.types.includes("application/x-vaultdrive-mega")) {
-          e.preventDefault();
-          e.stopPropagation();
-          row.classList.add("drop-folder-hover");
-        }
-      };
-      row.ondragleave = () => row.classList.remove("drop-folder-hover");
-      row.ondrop = (e) => {
-        const raw = e.dataTransfer.getData("application/x-vaultdrive-mega");
-        if (!raw) return;
-        e.preventDefault();
-        e.stopPropagation();
-        row.classList.remove("drop-folder-hover");
-        dropList.classList.remove("drop-active");
-        const payload = JSON.parse(raw);
-        copyMegaIdsToDrive(payload.ids, did, `${payload.label} into ${dname}`);
-      };
-    }
-  });
-
-  const cancelBtn = $("#btn-cancel-migrate");
-  if (cancelBtn) {
-    cancelBtn.onclick = async () => {
-      await api.cancelMigration();
-      toast("Stopping transfer...");
-    };
-  }
-}
-
 function openShareModal(item) {
   const modal = $("#share-modal");
   $("#share-filename").textContent = `${item.name} (${formatBytes(item.size)})`;
@@ -2193,6 +1724,10 @@ async function renderSettings() {
           <button type="submit" class="btn btn-primary btn-sm">Generate rclone.conf</button>
         </form>
         <pre id="rclone-out" class="code-box hidden" style="margin-top:14px;"></pre>
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+          <h3 style="margin:0 0 8px;font-size:14px;">Migrate from MEGA (or any cloud) via rclone</h3>
+          <div class="code-box">rclone copy mega: vaultdrive: --progress --transfers 4 --drive-chunk-size 64M --fast-list --drive-stop-on-upload-limit</div>
+        </div>
       </div>
     </div>
   `;
@@ -2504,37 +2039,6 @@ function initGlobalHandlers() {
       }
       return;
     }
-
-    if (
-      state.view !== "migrate" ||
-      ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)
-    )
-      return;
-    if (
-      (e.metaKey || e.ctrlKey) &&
-      e.key.toLowerCase() === "c" &&
-      state.megaSelected.size > 0
-    ) {
-      e.preventDefault();
-      const ids = Array.from(state.megaSelected);
-      state.clipboard = { ids, label: `${ids.length} item(s) from MEGA` };
-      toast(
-        `Copied ${ids.length} item(s) — press ⌘V / Ctrl+V to paste into Google Drive`,
-      );
-      renderMigrateHub();
-    } else if (
-      (e.metaKey || e.ctrlKey) &&
-      e.key.toLowerCase() === "v" &&
-      state.clipboard
-    ) {
-      e.preventDefault();
-      const destCur = state.destCrumbs[state.destCrumbs.length - 1];
-      copyMegaIdsToDrive(
-        state.clipboard.ids,
-        destCur.id,
-        state.clipboard.label,
-      );
-    }
   });
 
   let searchTimer;
@@ -2580,23 +2084,6 @@ function initGlobalHandlers() {
           await handleUploadFiles(entries.map((x) => x.file));
         }
       }
-    }
-  });
-
-  // Live SSE subscription for migration progress
-  state.sseClose = api.subscribeMigration(async (prog) => {
-    const prevRunning = state.migration?.state === "running";
-    state.migration = prog;
-    $("#nav-migrate-badge").classList.toggle(
-      "hidden",
-      prog.state !== "running",
-    );
-    if (prevRunning && prog.state === "completed") {
-      toast(`Transfer finished (${prog.completedFiles} copied)`);
-      await loadDestPane();
-    }
-    if (state.view === "migrate") {
-      renderMigrateHub();
     }
   });
 

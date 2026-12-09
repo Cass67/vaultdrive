@@ -2,6 +2,16 @@
 
 A self-hosted, **MEGA-inspired encrypted cloud drive** backed by Google Drive, written in Go with an embedded PWA frontend and deployed as a hardened **distroless container** behind **Cloudflare Tunnel**.
 
+## Screenshots
+
+| Cloud Drive (Grid & Thumbnails)                             | Storage Breakdown & Duplicates                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| ![VaultDrive Cloud Drive](docs/screenshots/cloud-drive.png) | ![VaultDrive Storage & Duplicates](docs/screenshots/storage-insights.png) |
+
+| Vault Security, Sessions, Share Links & `rclone.conf`       |
+| ----------------------------------------------------------- |
+| ![VaultDrive Settings](docs/screenshots/vault-settings.png) |
+
 ---
 
 ## Architecture & Security Model

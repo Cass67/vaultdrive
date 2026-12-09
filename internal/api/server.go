@@ -14,17 +14,14 @@ import (
 	"github.com/Cass67/vaultdrive/internal/config"
 	"github.com/Cass67/vaultdrive/internal/crypt"
 	"github.com/Cass67/vaultdrive/internal/drive"
-	"github.com/Cass67/vaultdrive/internal/mega"
 )
 
 const vaultCheckPlaintext = "VAULTDRIVE_KEY_VERIFICATION_V1"
 
-// Server wires together HTTP endpoints, Google Drive, MEGA migrator, and the unlocked vault cipher.
+// Server wires together HTTP endpoints, Google Drive, and the unlocked vault cipher.
 type Server struct {
 	store       *config.Store
 	driveClient *drive.Client
-	megaClient  *mega.Client
-	migrator    *mega.Migrator
 	webFS       fs.FS
 	sec         *securityManager
 	shares      *shareStore
@@ -35,7 +32,7 @@ type Server struct {
 	uploads   map[string]*uploadSession
 }
 
-func NewServer(store *config.Store, dc *drive.Client, mc *mega.Client, mig *mega.Migrator, webFS fs.FS) *Server {
+func NewServer(store *config.Store, dc *drive.Client, webFS fs.FS) *Server {
 	sec := newSecurityManager()
 	if mins := store.Get().AutoLockMinutes; mins > 0 {
 		sec.setAutoLockMinutes(mins)
@@ -43,8 +40,6 @@ func NewServer(store *config.Store, dc *drive.Client, mc *mega.Client, mig *mega
 	s := &Server{
 		store:       store,
 		driveClient: dc,
-		megaClient:  mc,
-		migrator:    mig,
 		webFS:       webFS,
 		sec:         sec,
 		shares:      newShareStore(),
@@ -128,15 +123,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/trash", s.handleListTrash)
 	mux.HandleFunc("POST /api/trash/{id}/restore", s.handleRestoreTrash)
 	mux.HandleFunc("DELETE /api/trash/{id}", s.handleDeleteTrashPermanent)
-
-	// MEGA Migration Hub
-	mux.HandleFunc("POST /api/migrate/mega/login", s.handleMegaLogin)
-	mux.HandleFunc("POST /api/migrate/mega/logout", s.handleMegaLogout)
-	mux.HandleFunc("GET /api/migrate/mega/tree", s.handleMegaTree)
-	mux.HandleFunc("POST /api/migrate/start", s.handleMigrateStart)
-	mux.HandleFunc("POST /api/migrate/cancel", s.handleMigrateCancel)
-	mux.HandleFunc("GET /api/migrate/status", s.handleMigrateStatus)
-	mux.HandleFunc("GET /api/migrate/events", s.handleMigrateEvents)
 
 	// Embedded Web PWA + SPA fallback
 	if s.webFS != nil {

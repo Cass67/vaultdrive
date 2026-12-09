@@ -9,7 +9,6 @@ import (
 
 	"github.com/Cass67/vaultdrive/internal/config"
 	"github.com/Cass67/vaultdrive/internal/drive"
-	"github.com/Cass67/vaultdrive/internal/mega"
 )
 
 func newTestServer(t *testing.T) (*Server, http.Handler) {
@@ -24,9 +23,7 @@ func newTestServer(t *testing.T) (*Server, http.Handler) {
 		t.Fatalf("NewStore: %v", err)
 	}
 	dc := drive.NewClient(store)
-	mc := mega.NewClient()
-	mig := mega.NewMigrator(mc, dc)
-	srv := NewServer(store, dc, mc, mig, nil)
+	srv := NewServer(store, dc, nil)
 	return srv, srv.Handler()
 }
 

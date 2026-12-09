@@ -258,39 +258,4 @@ export const api = {
 
   deleteFile: (id) =>
     request(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" }),
-
-  megaLogin: (email, password, mfaCode = "") =>
-    request("/api/migrate/mega/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password, mfaCode }),
-    }),
-
-  megaLogout: () => request("/api/migrate/mega/logout", { method: "POST" }),
-
-  megaTree: (parentId = "") => {
-    const q = parentId ? `?parentId=${encodeURIComponent(parentId)}` : "";
-    return request(`/api/migrate/mega/tree${q}`);
-  },
-
-  startMigration: (
-    megaFolderId = "",
-    driveDestFolderId = "",
-    megaNodeIds = [],
-  ) =>
-    request("/api/migrate/start", {
-      method: "POST",
-      body: JSON.stringify({ megaFolderId, driveDestFolderId, megaNodeIds }),
-    }),
-
-  cancelMigration: () => request("/api/migrate/cancel", { method: "POST" }),
-
-  subscribeMigration: (onMessage) => {
-    const es = new EventSource("/api/migrate/events");
-    es.onmessage = (ev) => {
-      try {
-        onMessage(JSON.parse(ev.data));
-      } catch {}
-    };
-    return () => es.close();
-  },
 };
