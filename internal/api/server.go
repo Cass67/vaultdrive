@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/config"
-	"github.com/cass/vaultdrive/internal/crypt"
-	"github.com/cass/vaultdrive/internal/drive"
-	"github.com/cass/vaultdrive/internal/mega"
+	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/mega"
 )
 
 const vaultCheckPlaintext = "VAULTDRIVE_KEY_VERIFICATION_V1"

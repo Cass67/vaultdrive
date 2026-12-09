@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/mega"
+	"github.com/Cass67/vaultdrive/internal/mega"
 )
 
 func (s *Server) handleMegaLogin(w http.ResponseWriter, r *http.Request) {

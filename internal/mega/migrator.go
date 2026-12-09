@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/crypt"
-	"github.com/cass/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/drive"
 )
 
 // JobState describes the lifecycle state of a migration job.

@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cass/vaultdrive/internal/config"
-	"github.com/cass/vaultdrive/internal/crypt"
-	"github.com/cass/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/drive"
 )
 
 func (s *Server) isAuthenticated(r *http.Request) bool {

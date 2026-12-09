@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/config"
-	"github.com/cass/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/crypt"
 	"golang.org/x/oauth2"
 )
 

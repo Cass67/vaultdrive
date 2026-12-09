@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/config"
-	"github.com/cass/vaultdrive/internal/crypt"
-	"github.com/cass/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/drive"
 )
 
 // uploadSession streams chunked browser uploads (e.g. 32 MiB chunks through Cloudflare Tunnel)

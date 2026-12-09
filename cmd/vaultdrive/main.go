@@ -11,11 +11,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/api"
-	"github.com/cass/vaultdrive/internal/config"
-	"github.com/cass/vaultdrive/internal/drive"
-	"github.com/cass/vaultdrive/internal/mega"
-	"github.com/cass/vaultdrive/web"
+	"github.com/Cass67/vaultdrive/internal/api"
+	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/mega"
+	"github.com/Cass67/vaultdrive/web"
 )
 
 func main() {

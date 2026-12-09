@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cass/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/crypt"
 )
 
 var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>

@@ -1,4 +1,4 @@
-module github.com/cass/vaultdrive
+module github.com/Cass67/vaultdrive
 
 go 1.27.4
 

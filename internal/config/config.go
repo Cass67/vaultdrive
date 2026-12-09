@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/cass/vaultdrive/internal/crypt"
+	"github.com/Cass67/vaultdrive/internal/crypt"
 	"golang.org/x/oauth2"
 )
 

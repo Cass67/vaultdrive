@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/cass/vaultdrive/internal/config"
-	"github.com/cass/vaultdrive/internal/drive"
-	"github.com/cass/vaultdrive/internal/mega"
+	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/drive"
+	"github.com/Cass67/vaultdrive/internal/mega"
 )
 
 func newTestServer(t *testing.T) (*Server, http.Handler) {
