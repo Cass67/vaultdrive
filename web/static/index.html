@@ -15,7 +15,7 @@
     <title>VaultDrive — Encrypted Google Drive Cloud</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=12" />
+    <link rel="stylesheet" href="/styles.css?v=13" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -331,19 +331,30 @@
             <div class="field">
               <label>Cloud Provider</label>
               <select id="loc-kind" class="input" name="kind">
-                <option value="onedrive">
-                  Microsoft OneDrive (5 GB free / 1 TB M365)
+                <option value="gdrive">
+                  Google Drive — Extra Account / Folder (15 GB free · 1-Click)
                 </option>
-                <option value="dropbox">Dropbox (2 GB free)</option>
+                <option value="dropbox">
+                  Dropbox (2 GB free · No card needed)
+                </option>
+                <option value="koofr">
+                  Koofr (10 GB free · App Password, No OAuth)
+                </option>
+                <option value="infinicloud">
+                  InfiniCLOUD (20 GB free · App Password, No OAuth)
+                </option>
+                <option value="b2">
+                  Backblaze B2 (10 GB free · S3 Key, No card)
+                </option>
+                <option value="r2">Cloudflare R2 (10 GB free · S3 Key)</option>
                 <option value="s3">
-                  S3-Compatible (Cloudflare R2 10GB · Backblaze B2 10GB · OCI
-                  20GB)
+                  Other S3-Compatible (OCI 20 GB · MinIO · Wasabi)
                 </option>
                 <option value="webdav">
-                  WebDAV (Koofr 10GB · InfiniCLOUD 20GB · Nextcloud · pCloud)
+                  Other WebDAV (Nextcloud · pCloud · Box)
                 </option>
-                <option value="gdrive">
-                  Additional Google Drive Account / Folder (15 GB free)
+                <option value="onedrive">
+                  Microsoft OneDrive (Requires Azure/Entra tenant)
                 </option>
               </select>
             </div>
@@ -353,7 +364,7 @@
                 id="loc-name"
                 class="input"
                 name="name"
-                placeholder="e.g. OneDrive Personal, Cloudflare R2"
+                placeholder="e.g. Google Drive 2, Koofr, Backblaze B2"
                 required
               />
             </div>
@@ -491,6 +502,6 @@
     <!-- Toast Container -->
     <div id="toasts" class="toasts"></div>
 
-    <script type="module" src="/app.js?v=12"></script>
+    <script type="module" src="/app.js?v=13"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=12";
+import { api } from "./api.js?v=13";
 
 const state = {
   status: null,
@@ -1939,8 +1939,21 @@ function openAddLocationModal() {
   $("#loc-oauth-next").classList.add("hidden");
   form.classList.remove("hidden");
 
+  const presetToKind = {
+    gdrive: "gdrive",
+    dropbox: "dropbox",
+    koofr: "webdav",
+    infinicloud: "webdav",
+    b2: "s3",
+    r2: "s3",
+    s3: "s3",
+    webdav: "webdav",
+    onedrive: "onedrive",
+  };
+
   const syncFields = () => {
-    const k = kindSel.value;
+    const preset = kindSel.value;
+    const k = presetToKind[preset] || preset;
     const ready = Boolean(state.status?.providerOAuthReady?.[k]);
     const redir = state.status?.providerRedirectUris?.[k] || "";
     $("#loc-oauth-fields").classList.toggle(
@@ -1952,14 +1965,43 @@ function openAddLocationModal() {
     $("#loc-s3-fields").classList.toggle("hidden", k !== "s3");
     $("#loc-webdav-fields").classList.toggle("hidden", k !== "webdav");
 
+    const davInput = form.elements.davEndpoint;
+    const s3Input = form.elements.endpoint;
+    const regionInput = form.elements.region;
+    if (preset === "koofr") {
+      davInput.value = "https://app.koofr.net/dav/Koofr";
+      davInput.placeholder = "https://app.koofr.net/dav/Koofr";
+    } else if (preset === "infinicloud") {
+      davInput.value = "";
+      davInput.placeholder = "https://<your-server>.teracloud.jp/dav/";
+    } else if (preset === "webdav") {
+      davInput.value = "";
+      davInput.placeholder =
+        "https://cloud.example.com/remote.php/dav/files/user/";
+    }
+    if (preset === "b2") {
+      s3Input.placeholder = "https://s3.us-west-004.backblazeb2.com";
+      regionInput.value = "us-west-004";
+    } else if (preset === "r2") {
+      s3Input.placeholder = "https://<account-id>.r2.cloudflarestorage.com";
+      regionInput.value = "auto";
+    } else if (preset === "s3") {
+      s3Input.placeholder = "https://<endpoint-host>";
+      regionInput.value = "us-east-1";
+    }
+
     const helpers = {
-      onedrive: `One-time setup: <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener" style="color:#60a5fa;">Open Azure App Registrations ↗</a> → Register Web app with Redirect URI: <code>${esc(redir)}</code>`,
-      dropbox: `One-time setup: <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener" style="color:#60a5fa;">Open Dropbox App Console ↗</a> → Create Scoped app with Redirect URI: <code>${esc(redir)}</code>`,
-      gdrive: `Uses your existing Google OAuth app (Redirect URI: <code>${esc(redir)}</code>) — add unlimited Google accounts or extra vault folders in 1 click!`,
-      s3: `No OAuth needed! Works with <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener" style="color:#60a5fa;">Cloudflare R2 (10 GB free) ↗</a>, <a href="https://secure.backblaze.com/b2_buckets.htm" target="_blank" rel="noopener" style="color:#60a5fa;">Backblaze B2 (10 GB free) ↗</a>, and OCI Object Storage (20 GB free).`,
-      webdav: `No OAuth needed! Generate an App Password in <a href="https://app.koofr.net/" target="_blank" rel="noopener" style="color:#60a5fa;">Koofr (10 GB free) ↗</a>, InfiniCLOUD (20 GB free), or Nextcloud.`,
+      gdrive: `Uses your existing Google OAuth app (Redirect URI: <code>${esc(redir)}</code>) — add extra Google Drive accounts (15 GB free each) or separate vault folders in 1 click!`,
+      dropbox: `One-time setup (no card needed): <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener" style="color:#60a5fa;">Open Dropbox App Console ↗</a> → Create Scoped App (Full Dropbox) → Add Redirect URI: <code>${esc(redir)}</code>`,
+      koofr: `10 GB free, no developer console! <a href="https://app.koofr.net/app/admin/preferences/password" target="_blank" rel="noopener" style="color:#60a5fa;">Generate a Koofr App Password ↗</a>, enter your Koofr email and app password below.`,
+      infinicloud: `20 GB free, no developer console! Sign in at <a href="https://infini-cloud.net/en/" target="_blank" rel="noopener" style="color:#60a5fa;">InfiniCLOUD My Page ↗</a>, enable <b>Apps Connection (WebDAV)</b>, and paste your server URL, username, and apps password below.`,
+      b2: `10 GB free, no credit card! <a href="https://secure.backblaze.com/b2_buckets.htm" target="_blank" rel="noopener" style="color:#60a5fa;">Open Backblaze B2 Buckets ↗</a> → Create a Private Bucket → Go to <b>Application Keys</b> and copy Key ID, Application Key, and S3 Endpoint.`,
+      r2: `10 GB free with zero egress fees! <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener" style="color:#60a5fa;">Open Cloudflare R2 ↗</a> → Create Bucket → Manage R2 API Tokens → Copy Access Key ID, Secret, and S3 Endpoint.`,
+      s3: `Works with any S3-compatible provider (Oracle Cloud 20 GB free, MinIO, Wasabi, Scaleway). No OAuth needed.`,
+      webdav: `Works with any WebDAV server (Nextcloud, ownCloud, pCloud, Box). No OAuth needed.`,
+      onedrive: `Requires an Azure/Entra tenant: <a href="https://entra.microsoft.com/" target="_blank" rel="noopener" style="color:#60a5fa;">Open Microsoft Entra ↗</a> → App registrations → Web Redirect URI: <code>${esc(redir)}</code>`,
     };
-    $("#loc-helper-box").innerHTML = helpers[k] || "";
+    $("#loc-helper-box").innerHTML = helpers[preset] || "";
   };
   kindSel.onchange = syncFields;
   syncFields();
@@ -1974,7 +2016,9 @@ function openAddLocationModal() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const kind = String(fd.get("kind") || "");
+    const preset = String(fd.get("kind") || "");
+    const kind = presetToKind[preset] || preset;
+    const ready = Boolean(state.status?.providerOAuthReady?.[kind]);
     const payload = {
       kind,
       name: String(fd.get("name") || "").trim(),
@@ -1995,6 +2039,10 @@ function openAddLocationModal() {
     try {
       const res = await api.addLocation(payload);
       if (res.oauthStartUrl) {
+        if (ready) {
+          window.location.href = res.oauthStartUrl;
+          return;
+        }
         form.classList.add("hidden");
         $("#loc-redirect-box").textContent = res.redirectUri || "";
         $("#loc-oauth-btn").href = res.oauthStartUrl;
