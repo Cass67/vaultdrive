@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
@@ -185,4 +186,62 @@ func (s *Server) handleMeshTransfer(w http.ResponseWriter, r *http.Request) {
 		transferred++
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"transferred": transferred})
+}
+
+func (s *Server) handleListReplications(w http.ResponseWriter, r *http.Request) {
+	if !s.isAuthenticated(r) {
+		writeError(w, http.StatusUnauthorized, "vault is locked")
+		return
+	}
+	reps := s.store.Get().Replications
+	if reps == nil {
+		reps = []config.ReplicationRule{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"replications": reps})
+}
+
+func (s *Server) handleAddReplication(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.requireReady(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		SrcLoc     string `json:"srcLoc"`
+		FolderID   string `json:"folderId"`
+		FolderName string `json:"folderName"`
+		Plain      bool   `json:"plain"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.FolderID) == "" {
+		writeError(w, http.StatusBadRequest, "folderId and folderName are required")
+		return
+	}
+	rule, created, err := s.mesh.AddReplication(body.SrcLoc, body.FolderID, body.FolderName, body.Plain)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Kick off an immediate background sync to all other connected drives with available space
+	go s.mesh.ReplicateRule(context.Background(), c, rule)
+	writeJSON(w, http.StatusCreated, map[string]any{"rule": rule, "created": created})
+}
+
+func (s *Server) handleRemoveReplication(w http.ResponseWriter, r *http.Request) {
+	if !s.isAuthenticated(r) {
+		writeError(w, http.StatusUnauthorized, "vault is locked")
+		return
+	}
+	if err := s.mesh.RemoveReplication(r.PathValue("id")); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRunReplications(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.requireReady(w, r)
+	if !ok {
+		return
+	}
+	go s.mesh.ReplicateAll(context.Background(), c)
+	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
 }

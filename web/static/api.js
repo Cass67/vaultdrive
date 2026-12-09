@@ -71,6 +71,18 @@ export const api = {
       }),
     }),
 
+  listReplications: () => request("/api/replications"),
+  addReplication: (srcLoc, folderId, folderName, plain = false) =>
+    request("/api/replications", {
+      method: "POST",
+      body: JSON.stringify({ srcLoc, folderId, folderName, plain }),
+    }),
+  removeReplication: (id) =>
+    request(`/api/replications/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  runReplications: () => request("/api/replications/run", { method: "POST" }),
+
   saveGoogleConfig: (clientId, clientSecret, driveRootFolderName) =>
     request("/api/auth/google/config", {
       method: "POST",

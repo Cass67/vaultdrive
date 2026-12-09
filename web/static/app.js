@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=24";
+import { api } from "./api.js?v=25";
 
 const state = {
   status: null,
@@ -1059,6 +1059,7 @@ function renderDriveUI() {
             </span>
           </div>
           <div class="file-actions">
+            ${item.isFolder ? `<button class="mini-btn" data-act="replicate" data-id="${esc(item.id)}" title="${(state.status?.replications || []).some((r) => r.folderId === item.id) ? "Replicated across Storage Mesh (click to stop)" : "Replicate folder across all drives with available space"}" style="${(state.status?.replications || []).some((r) => r.folderId === item.id) ? "background:rgba(16,185,129,0.2);color:#34d399;" : ""}">🔁</button>` : ""}
             <button class="mini-btn" data-act="transfer" data-id="${esc(item.id)}" title="Copy / Move to another drive">↗️</button>
             ${!item.isFolder ? `<button class="mini-btn" data-act="share" data-id="${esc(item.id)}" title="Share">🔗</button>` : ""}
             ${!item.isFolder ? `<button class="mini-btn" data-act="download" data-id="${esc(item.id)}" title="Download">⬇️</button>` : ""}
@@ -1090,6 +1091,7 @@ function renderDriveUI() {
               <td>${item.isFolder ? "—" : formatBytes(item.size)}</td>
               <td>${formatDate(item.modifiedTime)}</td>
               <td>
+                ${item.isFolder ? `<button class="mini-btn" data-act="replicate" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;${(state.status?.replications || []).some((r) => r.folderId === item.id) ? "background:rgba(16,185,129,0.2);color:#34d399;" : ""}" title="${(state.status?.replications || []).some((r) => r.folderId === item.id) ? "Replicated across Storage Mesh (click to stop)" : "Replicate folder across all drives with available space"}">🔁</button>` : ""}
                 <button class="mini-btn" data-act="transfer" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;" title="Copy / Move to another drive">↗️</button>
                 ${!item.isFolder ? `<button class="mini-btn" data-act="share" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;" title="Share">🔗</button>` : ""}
                 ${!item.isFolder ? `<button class="mini-btn" data-act="download" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;">⬇️</button>` : ""}
@@ -1333,7 +1335,37 @@ function renderDriveUI() {
       if (!item) return;
       const act = btn.dataset.act;
       const loc = item.locationId || state.activeLoc;
-      if (act === "transfer") {
+      if (act === "replicate") {
+        const existing = (state.status?.replications || []).find(
+          (r) => r.folderId === item.id,
+        );
+        try {
+          if (existing) {
+            if (
+              !confirm(
+                `Stop replicating "${item.name}" across the Storage Mesh? (Existing copies on other drives will be kept.)`,
+              )
+            )
+              return;
+            await api.removeReplication(existing.id);
+            toast(`Stopped replicating "${item.name}"`);
+          } else {
+            await api.addReplication(
+              loc,
+              item.id,
+              item.name,
+              state.plainMode || !item.encrypted,
+            );
+            toast(
+              `🔁 "${item.name}" flagged for mesh replication — syncing to all drives with available space!`,
+            );
+          }
+          await refreshStatus();
+          renderDriveUI();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      } else if (act === "transfer") {
         openTransferModal(item, loc);
       } else if (act === "share") {
         openShareModal(item);
@@ -1921,6 +1953,37 @@ async function renderSettings() {
           ${sessionsHTML}
         </div>
         <div style="margin-top:24px;padding-top:18px;border-top:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;font-size:15px;">🔁 Mesh Folder Replication</h3>
+            ${st.vaultUnlocked && (st.replications || []).length ? `<button id="btn-run-reps" class="btn btn-primary btn-sm">Sync All Now</button>` : ""}
+          </div>
+          <p class="muted" style="font-size:12px;margin:0 0 10px;">
+            Click <b>🔁</b> on any folder to mirror it into <code>/_Replicas/</code> on every connected drive in your Storage Mesh that has free space (respecting hard storage caps; auto-syncs every 6 hours).
+          </p>
+          ${
+            (st.replications || []).length
+              ? (st.replications || [])
+                  .map((rep) => {
+                    const statusLines = Object.entries(rep.status || {})
+                      .map(([k, v]) => `${esc(k)}: ${esc(v)}`)
+                      .join(" · ");
+                    return `
+                <div class="session-row">
+                  <div style="min-width:0;overflow:hidden;">
+                    <b>📁 ${esc(rep.folderName)}</b> ${rep.plain ? '<span class="enc-tag">Unencrypted src</span>' : ""}
+                    <div style="color:var(--text-muted);margin-top:2px;font-size:11px;">
+                      ${statusLines || "Queued for initial sync..."}
+                      ${rep.lastRun ? ` · Last sync: ${new Date(rep.lastRun).toLocaleString()}` : ""}
+                    </div>
+                  </div>
+                  <button class="btn btn-danger btn-sm" data-del-rep="${esc(rep.id)}">Stop</button>
+                </div>`;
+                  })
+                  .join("")
+              : `<p class="muted">No folders flagged for replication yet. Click 🔁 on any folder in your drive.</p>`
+          }
+        </div>
+        <div style="margin-top:24px;padding-top:18px;border-top:1px solid var(--border);">
           <h3 style="margin:0 0 10px;font-size:15px;">Active Share Links</h3>
           ${sharesHTML}
         </div>
@@ -1959,6 +2022,28 @@ async function renderSettings() {
       toast("Vault locked");
       refreshStatus();
     };
+  const runRepsBtn = $("#btn-run-reps");
+  if (runRepsBtn)
+    runRepsBtn.onclick = async () => {
+      try {
+        await api.runReplications();
+        toast("🔁 Replication sync started across Storage Mesh!");
+        setTimeout(() => refreshStatus(), 4000);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  mainEl.querySelectorAll("[data-del-rep]").forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await api.removeReplication(btn.dataset.delRep);
+        toast("Removed replication rule");
+        await refreshStatus();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  });
   const discBtn = $("#btn-set-disc");
   if (discBtn)
     discBtn.onclick = async () => {

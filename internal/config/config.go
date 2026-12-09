@@ -81,6 +81,18 @@ type OAuthAppCreds struct {
 	ClientSecret string `json:"clientSecret,omitempty"`
 }
 
+// ReplicationRule flags a folder to be incrementally replicated to all other drives
+// in the Storage Mesh that have available space (respecting hard storage caps).
+type ReplicationRule struct {
+	ID         string            `json:"id"`
+	SrcLoc     string            `json:"srcLoc"`
+	FolderID   string            `json:"folderId"`
+	FolderName string            `json:"folderName"`
+	Plain      bool              `json:"plain,omitempty"`
+	LastRun    string            `json:"lastRun,omitempty"`
+	Status     map[string]string `json:"status,omitempty"`
+}
+
 // PersistedState stores non-secret vault settings, locations, and provider tokens on disk.
 // The vault master passphrase is NEVER stored on disk — only an encrypted check token.
 type PersistedState struct {
@@ -95,6 +107,7 @@ type PersistedState struct {
 	AutoLockMinutes     int                      `json:"autoLockMinutes,omitempty"`
 	Locations           []LocationConfig         `json:"locations,omitempty"`
 	ProviderOAuth       map[string]OAuthAppCreds `json:"providerOAuth,omitempty"`
+	Replications        []ReplicationRule        `json:"replications,omitempty"`
 }
 
 // Store manages thread-safe persistence of state.json in DataDir.

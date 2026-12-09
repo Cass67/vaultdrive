@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -56,6 +57,16 @@ func NewServer(store *config.Store, dc *drive.Client, webFS fs.FS) *Server {
 		for range ticker.C {
 			if s.sec.checkIdleAndPrune() && s.getCipher() != nil {
 				s.setCipher(nil)
+			}
+		}
+	}()
+	// Background mesh replication loop (runs every 6 hours while vault is unlocked)
+	go func() {
+		repTicker := time.NewTicker(6 * time.Hour)
+		defer repTicker.Stop()
+		for range repTicker.C {
+			if c := s.getCipher(); c != nil {
+				s.mesh.ReplicateAll(context.Background(), c)
 			}
 		}
 	}()
@@ -135,6 +146,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/locations/{id}/oauth/callback", s.handleLocationOAuthCallback)
 	mux.HandleFunc("GET /api/oauth/{kind}/callback", s.handleFixedOAuthCallback)
 	mux.HandleFunc("POST /api/mesh/transfer", s.handleMeshTransfer)
+	mux.HandleFunc("GET /api/replications", s.handleListReplications)
+	mux.HandleFunc("POST /api/replications", s.handleAddReplication)
+	mux.HandleFunc("DELETE /api/replications/{id}", s.handleRemoveReplication)
+	mux.HandleFunc("POST /api/replications/run", s.handleRunReplications)
 
 	// Embedded Web PWA + SPA fallback
 	if s.webFS != nil {

@@ -71,6 +71,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"vaultUnlocked":       authed,
 		"nameEncryptionMode":  st.NameEncryptionMode,
 		"favoriteIds":         st.FavoriteIDs,
+		"replications":        st.Replications,
 		"autoLockMinutes":     s.sec.autoLockMinutes(),
 		"locations":           locs,
 		"meshUsage":           meshUsage,
