@@ -222,8 +222,18 @@ func (d *DropboxProvider) GetFile(ctx context.Context, fileID string) (*drive.Dr
 	return &df, nil
 }
 
+func dbxJoin(parentID, name string) string {
+	if parentID == "" || parentID == PlainRootID {
+		return "/" + strings.TrimLeft(name, "/")
+	}
+	return path.Join(parentID, name)
+}
+
 func (d *DropboxProvider) ListChildren(ctx context.Context, parentID string) ([]drive.DriveFile, error) {
-	if parentID == "" || parentID == "root" {
+	switch parentID {
+	case PlainRootID:
+		parentID = ""
+	case "", "root":
 		var err error
 		parentID, err = d.EnsureRootFolder(ctx)
 		if err != nil {
@@ -261,7 +271,7 @@ func (d *DropboxProvider) ListChildren(ctx context.Context, parentID string) ([]
 }
 
 func (d *DropboxProvider) FindChildByName(ctx context.Context, parentID, name string, isFolder bool) (*drive.DriveFile, error) {
-	full := path.Join(parentID, name)
+	full := dbxJoin(parentID, name)
 	df, err := d.GetFile(ctx, full)
 	if err != nil {
 		return nil, nil
@@ -273,7 +283,7 @@ func (d *DropboxProvider) FindChildByName(ctx context.Context, parentID, name st
 }
 
 func (d *DropboxProvider) CreateFolder(ctx context.Context, parentID, name string) (*drive.DriveFile, error) {
-	full := path.Join(parentID, name)
+	full := dbxJoin(parentID, name)
 	var out struct {
 		Metadata dbxEntry `json:"metadata"`
 	}
@@ -287,7 +297,7 @@ func (d *DropboxProvider) CreateFolder(ctx context.Context, parentID, name strin
 }
 
 func (d *DropboxProvider) UploadFile(ctx context.Context, parentID, name string, content io.Reader, _ int64) (*drive.DriveFile, error) {
-	return d.uploadToPath(ctx, path.Join(parentID, name), content)
+	return d.uploadToPath(ctx, dbxJoin(parentID, name), content)
 }
 
 func (d *DropboxProvider) UpdateFileContent(ctx context.Context, fileID string, content io.Reader) (*drive.DriveFile, error) {

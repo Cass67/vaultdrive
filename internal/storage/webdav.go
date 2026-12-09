@@ -131,7 +131,10 @@ func (w *WebDAVProvider) GetFile(ctx context.Context, fileID string) (*drive.Dri
 }
 
 func (w *WebDAVProvider) ListChildren(ctx context.Context, parentID string) ([]drive.DriveFile, error) {
-	if parentID == "" || parentID == "root" {
+	switch parentID {
+	case PlainRootID:
+		parentID = ""
+	case "", "root":
 		var err error
 		parentID, err = w.EnsureRootFolder(ctx)
 		if err != nil {

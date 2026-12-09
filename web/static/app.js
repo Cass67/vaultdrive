@@ -1,9 +1,10 @@
-import { api } from "./api.js?v=19";
+import { api } from "./api.js?v=20";
 
 const state = {
   status: null,
   view: "drive", // drive | favorites | recent | videos | photos | audio | trash | insights | settings
   activeLoc: "primary",
+  plainMode: false,
   locations: [],
   layout: localStorage.getItem("vd_layout") || "grid",
   sortBy: localStorage.getItem("vd_sort") || "name-asc",
@@ -553,6 +554,8 @@ function updateChrome() {
           return;
         }
         state.activeLoc = loc.id;
+        state.plainMode = Boolean(loc.plain);
+        api.setPlainMode(state.plainMode);
         state.view = "drive";
         state.breadcrumbs = [{ id: "root", name: loc.name }];
         pushNavState();
@@ -1110,6 +1113,7 @@ function renderDriveUI() {
           <button id="btn-upload" class="btn btn-primary btn-sm">⬆️ Upload</button>
           <button id="btn-upload-folder" class="btn btn-secondary btn-sm">📂 Upload Folder</button>
           <button id="btn-mkdir" class="btn btn-secondary btn-sm">📁 New Folder</button>
+          <button id="btn-toggle-plain" class="btn btn-sm ${state.plainMode ? "btn-primary" : "btn-secondary"}" title="Toggle between encrypted VaultDrive folder and all unencrypted files on this drive">${state.plainMode ? "🔓 All Files" : "🔒 Vault Only"}</button>
         `
             : ""
         }
@@ -1176,7 +1180,11 @@ function renderDriveUI() {
     $("#folder-picker").onchange = (e) =>
       handleUploadFolderTree(e.target.files);
     $("#btn-mkdir").onclick = async () => {
-      const name = await openPrompt("New Encrypted Folder", "", "Create");
+      const name = await openPrompt(
+        state.plainMode ? "New Folder (Unencrypted)" : "New Encrypted Folder",
+        "",
+        "Create",
+      );
       if (!name) return;
       try {
         const parent = state.breadcrumbs[state.breadcrumbs.length - 1];
@@ -1187,6 +1195,25 @@ function renderDriveUI() {
         toast(err.message, true);
       }
     };
+    const togglePlainBtn = $("#btn-toggle-plain");
+    if (togglePlainBtn) {
+      togglePlainBtn.onclick = () => {
+        state.plainMode = !state.plainMode;
+        api.setPlainMode(state.plainMode);
+        const curLoc = (state.locations || []).find(
+          (l) => l.id === state.activeLoc,
+        );
+        const baseName = curLoc?.name || "VaultDrive";
+        state.breadcrumbs = [
+          {
+            id: "root",
+            name: state.plainMode ? `${baseName} (All Files)` : baseName,
+          },
+        ];
+        state.selectedIds.clear();
+        loadAndRenderDrive();
+      };
+    }
   }
   $("#btn-layout").onclick = () => {
     state.layout = state.layout === "grid" ? "list" : "grid";

@@ -24,13 +24,21 @@ async function request(path, options = {}) {
   return data;
 }
 
+let plainMode = false;
+
 function withLoc(path, loc) {
-  if (!loc || loc === "primary") return path;
+  const params = [];
+  if (loc && loc !== "primary") params.push(`loc=${encodeURIComponent(loc)}`);
+  if (plainMode) params.push("plain=1");
+  if (params.length === 0) return path;
   const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}loc=${encodeURIComponent(loc)}`;
+  return `${path}${sep}${params.join("&")}`;
 }
 
 export const api = {
+  setPlainMode: (on) => {
+    plainMode = Boolean(on);
+  },
   getStatus: () => request("/api/status"),
 
   listLocations: () => request("/api/locations"),
@@ -85,6 +93,7 @@ export const api = {
     if (globalSearch) params.set("global", "1");
     if (refresh) params.set("refresh", "1");
     if (loc && loc !== "primary") params.set("loc", loc);
+    if (plainMode) params.set("plain", "1");
     return request(`/api/files?${params.toString()}`);
   },
 

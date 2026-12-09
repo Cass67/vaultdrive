@@ -76,6 +76,20 @@ func (s *Server) requireProvider(w http.ResponseWriter, r *http.Request) (*crypt
 	return c, prov, true
 }
 
+func (s *Server) isPlainReq(r *http.Request, locID string) bool {
+	return s.mesh.IsPlain(locID) || r.URL.Query().Get("plain") == "1"
+}
+
+func (s *Server) resolveRootParent(ctx context.Context, prov storage.Provider, parentID string, plain bool) (string, error) {
+	if parentID != "" && parentID != "root" {
+		return parentID, nil
+	}
+	if plain {
+		return storage.PlainRootID, nil
+	}
+	return prov.EnsureRootFolder(ctx)
+}
+
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.requireReady(w, r)
 	if !ok {
@@ -135,13 +149,12 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if parentID == "" || parentID == "root" {
-		rootID, err := prov.EnsureRootFolder(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		parentID = rootID
+	plain := s.isPlainReq(r, locID)
+	var err error
+	parentID, err = s.resolveRootParent(r.Context(), prov, parentID, plain)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 
 	rawFiles, err := prov.ListChildren(r.Context(), parentID)
@@ -150,7 +163,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items := s.decryptDriveItems(c, rawFiles, searchQ, "", s.mesh.IsPlain(locID))
+	items := s.decryptDriveItems(c, rawFiles, searchQ, "", plain)
 	for i := range items {
 		items[i].LocationID = locID
 		items[i].LocationName = prov.Name()
@@ -277,16 +290,14 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "folder name is required")
 		return
 	}
-	if body.ParentID == "" || body.ParentID == "root" {
-		rootID, err := prov.EnsureRootFolder(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		body.ParentID = rootID
+	plain := s.isPlainReq(r, prov.ID())
+	var err error
+	body.ParentID, err = s.resolveRootParent(r.Context(), prov, body.ParentID, plain)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 
-	plain := s.mesh.IsPlain(prov.ID())
 	targetName := body.Name
 	if !plain {
 		targetName = c.EncryptSegment(body.Name)
@@ -313,20 +324,23 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	plain := s.isPlainReq(r, prov.ID())
 	parentID := strings.TrimSpace(r.URL.Query().Get("parentId"))
 	if r.ContentLength > 0 {
-		if err := s.mesh.CheckQuota(r.Context(), prov.ID(), crypt.EncryptedSize(r.ContentLength)); err != nil {
+		needBytes := r.ContentLength
+		if !plain {
+			needBytes = crypt.EncryptedSize(r.ContentLength)
+		}
+		if err := s.mesh.CheckQuota(r.Context(), prov.ID(), needBytes); err != nil {
 			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
 	}
-	if parentID == "" || parentID == "root" {
-		rootID, err := prov.EnsureRootFolder(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		parentID = rootID
+	var err error
+	parentID, err = s.resolveRootParent(r.Context(), prov, parentID, plain)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 
 	mr, err := r.MultipartReader()
@@ -351,7 +365,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		plain := s.mesh.IsPlain(prov.ID())
 		var uploadReader io.Reader = part
 		targetName := filename
 		if !plain {
@@ -407,7 +420,7 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "filename is required")
 		return
 	}
-	plain := s.mesh.IsPlain(prov.ID())
+	plain := s.isPlainReq(r, prov.ID())
 	if body.Size > 0 {
 		needBytes := body.Size
 		if !plain {
@@ -418,14 +431,10 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	parentID := strings.TrimSpace(body.ParentID)
-	if parentID == "" || parentID == "root" {
-		rootID, err := prov.EnsureRootFolder(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		parentID = rootID
+	parentID, err := s.resolveRootParent(r.Context(), prov, strings.TrimSpace(body.ParentID), plain)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 
 	pr, pw := io.Pipe()
@@ -565,7 +574,7 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plain := s.mesh.IsPlain(prov.ID())
+	plain := s.isPlainReq(r, prov.ID())
 	plainName := meta.Name
 	if !plain && c.NameMode() == crypt.NameModeStandard {
 		if dec, err := c.DecryptSegment(meta.Name); err == nil {
@@ -675,7 +684,7 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetName := strings.TrimSpace(body.Name)
-	if !s.mesh.IsPlain(prov.ID()) {
+	if !s.isPlainReq(r, prov.ID()) {
 		targetName = c.EncryptSegment(targetName)
 	}
 	if err := prov.Rename(r.Context(), fileID, targetName); err != nil {
@@ -825,13 +834,12 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	curID := strings.TrimSpace(body.ParentID)
-	if curID == "" || curID == "root" {
-		rootID, err := prov.EnsureRootFolder(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		curID = rootID
+	plain := s.isPlainReq(r, prov.ID())
+	var err error
+	curID, err = s.resolveRootParent(r.Context(), prov, curID, plain)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 
 	for _, seg := range strings.Split(body.Path, "/") {
@@ -840,7 +848,7 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		targetName := seg
-		if !s.mesh.IsPlain(prov.ID()) {
+		if !plain {
 			targetName = c.EncryptSegment(seg)
 		}
 		existing, err := prov.FindChildByName(r.Context(), curID, targetName, true)
@@ -894,7 +902,7 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 		return fmt.Sprintf("%s (%d)%s", base, usedNames[p], ext)
 	}
 
-	plain := s.mesh.IsPlain(prov.ID())
+	plain := s.isPlainReq(r, prov.ID())
 	decryptName := func(raw string) string {
 		if !plain && c.NameMode() == crypt.NameModeStandard {
 			if dec, err := c.DecryptSegment(raw); err == nil {
@@ -1071,7 +1079,7 @@ func (s *Server) handleUpdateFileContent(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	plain := s.mesh.IsPlain(prov.ID())
+	plain := s.isPlainReq(r, prov.ID())
 	needBytes := int64(len(body.Content))
 	if !plain {
 		needBytes = crypt.EncryptedSize(needBytes)

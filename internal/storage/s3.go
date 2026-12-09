@@ -295,7 +295,10 @@ func (s *S3Provider) GetFile(ctx context.Context, fileID string) (*drive.DriveFi
 
 func (s *S3Provider) ListChildren(ctx context.Context, parentID string) ([]drive.DriveFile, error) {
 	prefix := parentID
-	if prefix == "root" {
+	switch prefix {
+	case PlainRootID:
+		prefix = ""
+	case "root":
 		var err error
 		prefix, err = s.EnsureRootFolder(ctx)
 		if err != nil {
@@ -379,6 +382,9 @@ func (s *S3Provider) ListChildren(ctx context.Context, parentID string) ([]drive
 
 func (s *S3Provider) FindChildByName(ctx context.Context, parentID, name string, isFolder bool) (*drive.DriveFile, error) {
 	prefix := parentID
+	if prefix == PlainRootID {
+		prefix = ""
+	}
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
@@ -396,7 +402,10 @@ func (s *S3Provider) FindChildByName(ctx context.Context, parentID, name string,
 
 func (s *S3Provider) CreateFolder(ctx context.Context, parentID, name string) (*drive.DriveFile, error) {
 	prefix := parentID
-	if prefix == "root" {
+	switch prefix {
+	case PlainRootID:
+		prefix = ""
+	case "root":
 		var err error
 		prefix, err = s.EnsureRootFolder(ctx)
 		if err != nil {
@@ -422,7 +431,10 @@ func (s *S3Provider) CreateFolder(ctx context.Context, parentID, name string) (*
 
 func (s *S3Provider) UploadFile(ctx context.Context, parentID, name string, content io.Reader, _ int64) (*drive.DriveFile, error) {
 	prefix := parentID
-	if prefix == "root" {
+	switch prefix {
+	case PlainRootID:
+		prefix = ""
+	case "root":
 		var err error
 		prefix, err = s.EnsureRootFolder(ctx)
 		if err != nil {

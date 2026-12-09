@@ -241,7 +241,7 @@ func (o *OneDriveProvider) ListChildren(ctx context.Context, parentID string) ([
 		return nil, err
 	}
 	nextURL := graphBase + "/me/drive/root/children?$top=200"
-	if parentID != "" && parentID != "root" {
+	if parentID != "" && parentID != "root" && parentID != PlainRootID {
 		nextURL = graphBase + "/me/drive/items/" + url.PathEscape(parentID) + "/children?$top=200"
 	}
 	var all []drive.DriveFile

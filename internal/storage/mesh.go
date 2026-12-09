@@ -15,7 +15,12 @@ import (
 	"github.com/Cass67/vaultdrive/internal/drive"
 )
 
-const PrimaryLocationID = "primary"
+const (
+	PrimaryLocationID = "primary"
+	// PlainRootID is a sentinel parentID meaning "the provider's top-level drive root"
+	// when browsing unencrypted files on an already-connected provider.
+	PlainRootID = "__plain_root__"
+)
 
 // LocationSummary is the safe public summary of a storage location returned to the UI.
 type LocationSummary struct {
@@ -534,15 +539,27 @@ func (g *gdriveAdapter) GetFile(ctx context.Context, id string) (*drive.DriveFil
 	return g.client.GetFile(ctx, id)
 }
 func (g *gdriveAdapter) ListChildren(ctx context.Context, p string) ([]drive.DriveFile, error) {
+	if p == PlainRootID {
+		p = "root"
+	}
 	return g.client.ListChildren(ctx, p)
 }
 func (g *gdriveAdapter) FindChildByName(ctx context.Context, p, n string, f bool) (*drive.DriveFile, error) {
+	if p == PlainRootID {
+		p = "root"
+	}
 	return g.client.FindChildByName(ctx, p, n, f)
 }
 func (g *gdriveAdapter) CreateFolder(ctx context.Context, p, n string) (*drive.DriveFile, error) {
+	if p == PlainRootID {
+		p = "root"
+	}
 	return g.client.CreateFolder(ctx, p, n)
 }
 func (g *gdriveAdapter) UploadFile(ctx context.Context, p, n string, r io.Reader, sz int64) (*drive.DriveFile, error) {
+	if p == PlainRootID {
+		p = "root"
+	}
 	return g.client.UploadFile(ctx, p, n, r, sz)
 }
 func (g *gdriveAdapter) UpdateFileContent(ctx context.Context, id string, r io.Reader) (*drive.DriveFile, error) {

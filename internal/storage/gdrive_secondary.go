@@ -202,6 +202,9 @@ func (g *SecondaryGDriveProvider) GetFile(ctx context.Context, fileID string) (*
 }
 
 func (g *SecondaryGDriveProvider) ListChildren(ctx context.Context, parentID string) ([]drive.DriveFile, error) {
+	if parentID == PlainRootID {
+		parentID = "root"
+	}
 	hc, err := g.httpClient(ctx)
 	if err != nil {
 		return nil, err
