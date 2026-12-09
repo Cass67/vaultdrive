@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=14";
+import { api } from "./api.js?v=15";
 
 const state = {
   status: null,
@@ -476,13 +476,22 @@ function updateChrome() {
   const meshList = $("#mesh-locations");
   if (meshList) {
     meshList.innerHTML = (state.locations || [])
-      .map(
-        (loc) => `
-      <button class="mesh-item ${state.view === "drive" && state.activeLoc === loc.id ? "active" : ""}" data-loc="${esc(loc.id)}" title="${esc(loc.name)}">
-        <span class="mesh-item-name">${loc.connected ? "🟢" : "🟡"} ${esc(loc.name)}</span>
-        <span class="mesh-tag">${esc(loc.kind)}</span>
-      </button>`,
-      )
+      .map((loc) => {
+        const isPrimary = loc.id === "primary";
+        const isOAuth =
+          loc.kind === "dropbox" ||
+          loc.kind === "gdrive" ||
+          loc.kind === "onedrive";
+        return `
+      <div class="mesh-row">
+        <button class="mesh-item ${state.view === "drive" && state.activeLoc === loc.id ? "active" : ""}" data-loc="${esc(loc.id)}" title="${esc(loc.name)}">
+          <span class="mesh-item-name">${loc.connected ? "🟢" : "🟡"} ${esc(loc.name)}</span>
+          <span class="mesh-tag">${esc(loc.kind)}</span>
+        </button>
+        ${!isPrimary && isOAuth ? `<button class="mesh-act-btn" data-reauth-loc="${esc(loc.id)}" title="Re-authorize ${esc(loc.name)}">↻</button>` : ""}
+        ${!isPrimary ? `<button class="mesh-act-btn danger" data-del-loc="${esc(loc.id)}" title="Remove ${esc(loc.name)}">×</button>` : ""}
+      </div>`;
+      })
       .join("");
     meshList.querySelectorAll("[data-loc]").forEach((btn) => {
       btn.onclick = () => {
@@ -502,6 +511,36 @@ function updateChrome() {
         closeMobileSidebar();
         updateChrome();
         loadAndRenderDrive();
+      };
+    });
+    meshList.querySelectorAll("[data-reauth-loc]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        window.location.href = `/api/locations/${encodeURIComponent(btn.dataset.reauthLoc)}/oauth/start`;
+      };
+    });
+    meshList.querySelectorAll("[data-del-loc]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.delLoc;
+        const loc = state.locations.find((l) => l.id === id);
+        if (
+          !confirm(
+            `Remove "${loc?.name || id}" from Storage Mesh? (Files on the cloud provider are not deleted.)`,
+          )
+        )
+          return;
+        try {
+          await api.removeLocation(id);
+          if (state.activeLoc === id) {
+            state.activeLoc = "primary";
+            state.breadcrumbs = [{ id: "root", name: "VaultDrive" }];
+          }
+          toast(`Removed ${loc?.name || id}`);
+          await refreshStatus();
+        } catch (err) {
+          toast(err.message, true);
+        }
       };
     });
   }

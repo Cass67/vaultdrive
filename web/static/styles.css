@@ -193,6 +193,33 @@ body {
   color: #94a3b8;
   flex-shrink: 0;
 }
+.mesh-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.mesh-row .mesh-item {
+  flex: 1;
+  min-width: 0;
+}
+.mesh-act-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px 5px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.mesh-act-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.mesh-act-btn.danger:hover {
+  color: #f87171;
+}
 
 .badge {
   margin-left: auto;
