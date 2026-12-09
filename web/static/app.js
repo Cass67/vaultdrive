@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=18";
+import { api } from "./api.js?v=19";
 
 const state = {
   status: null,
@@ -520,10 +520,13 @@ function updateChrome() {
         const lim = loc.about?.storageLimit || 0;
         const use = loc.about?.storageUsage || 0;
         const capBadge = loc.maxBytes ? "🛡️ " : "";
+        const modeIcon = loc.plain ? "🔓 " : "";
         const sub =
           lim > 0
-            ? `<div class="mesh-item-sub">${capBadge}${formatBytes(Math.max(0, lim - use))} free · ${formatBytes(lim)}</div>`
-            : "";
+            ? `<div class="mesh-item-sub">${capBadge}${modeIcon}${formatBytes(Math.max(0, lim - use))} free · ${formatBytes(lim)}</div>`
+            : loc.plain
+              ? `<div class="mesh-item-sub">🔓 Unencrypted</div>`
+              : "";
         return `
       <div class="mesh-row">
         <button class="mesh-item ${state.view === "drive" && state.activeLoc === loc.id ? "active" : ""}" data-loc="${esc(loc.id)}" title="${esc(loc.name)}">
@@ -2102,6 +2105,24 @@ function openAddLocationModal() {
       $("#loc-oauth-inputs").classList.toggle("hidden");
     };
   }
+  const plainChk = $("#loc-plain");
+  if (plainChk) {
+    plainChk.onchange = () => {
+      const rootInput = $("#loc-root");
+      const rootLbl = $("#loc-root-label");
+      if (plainChk.checked) {
+        if (rootLbl)
+          rootLbl.textContent =
+            "Root Folder (use / for entire drive root, or subfolder)";
+        if (rootInput && rootInput.value === "VaultDrive")
+          rootInput.value = "/";
+      } else {
+        if (rootLbl) rootLbl.textContent = "Encrypted Root Folder / Prefix";
+        if (rootInput && (rootInput.value === "/" || rootInput.value === ""))
+          rootInput.value = "VaultDrive";
+      }
+    };
+  }
   kindSel.onchange = syncFields;
   syncFields();
 
@@ -2123,11 +2144,14 @@ function openAddLocationModal() {
       Number.isFinite(maxGBVal) && maxGBVal > 0
         ? Math.round(maxGBVal * 1000 * 1000 * 1000)
         : 0;
+    const plain = Boolean($("#loc-plain")?.checked);
+    const rawRoot = String(fd.get("rootFolder") || "").trim();
     const payload = {
       kind,
       name: String(fd.get("name") || "").trim(),
-      rootFolder: String(fd.get("rootFolder") || "VaultDrive").trim(),
+      rootFolder: rawRoot || (plain ? "/" : "VaultDrive"),
       maxBytes,
+      plain,
       clientId: String(fd.get("clientId") || "").trim(),
       clientSecret: String(fd.get("clientSecret") || "").trim(),
       endpoint:

@@ -184,8 +184,11 @@ func (o *OneDriveProvider) EnsureRootFolder(ctx context.Context) (string, error)
 			return cfg.RootFolderID, nil
 		}
 	}
-	name := cfg.RootFolder
+	name := strings.Trim(cfg.RootFolder, "/")
 	if name == "" {
+		if cfg.Plain {
+			return "root", nil
+		}
 		name = "VaultDrive"
 	}
 	existing, err := o.FindChildByName(ctx, "root", name, true)

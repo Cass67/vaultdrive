@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/Cass67/vaultdrive/internal/config"
+	"github.com/Cass67/vaultdrive/internal/crypt"
 	"github.com/Cass67/vaultdrive/internal/drive"
 )
 
@@ -26,6 +27,7 @@ type LocationSummary struct {
 	Configured  bool              `json:"configured"`
 	RedirectURI string            `json:"redirectUri,omitempty"`
 	MaxBytes    int64             `json:"maxBytes,omitempty"`
+	Plain       bool              `json:"plain,omitempty"`
 	About       *drive.DriveAbout `json:"about,omitempty"`
 }
 
@@ -127,6 +129,19 @@ func (m *Mesh) Get(id string) (Provider, bool) {
 	return p, ok
 }
 
+// IsPlain reports whether locID operates in unencrypted passthrough mode.
+func (m *Mesh) IsPlain(locID string) bool {
+	if locID == "" || locID == PrimaryLocationID {
+		return false
+	}
+	for _, l := range m.store.Get().Locations {
+		if l.ID == locID {
+			return l.Plain
+		}
+	}
+	return false
+}
+
 // All returns all registered providers in display order.
 func (m *Mesh) All() []Provider {
 	m.mu.RLock()
@@ -188,6 +203,7 @@ func (m *Mesh) Summaries(ctx context.Context) ([]LocationSummary, int64, int64) 
 			} else if cfg, ok := locByID[prov.ID()]; ok {
 				sum.RootFolder = cfg.RootFolder
 				sum.MaxBytes = cfg.MaxBytes
+				sum.Plain = cfg.Plain
 				switch cfg.Kind {
 				case "onedrive", "dropbox", "gdrive":
 					cid, csec := cfg.ClientID, cfg.ClientSecret
@@ -230,7 +246,7 @@ func (m *Mesh) AddLocation(loc config.LocationConfig) (config.LocationConfig, er
 	loc.Kind = strings.ToLower(strings.TrimSpace(loc.Kind))
 	loc.Name = strings.TrimSpace(loc.Name)
 	loc.RootFolder = strings.TrimSpace(loc.RootFolder)
-	if loc.RootFolder == "" {
+	if loc.RootFolder == "" && !loc.Plain {
 		loc.RootFolder = "VaultDrive"
 	}
 	switch loc.Kind {
@@ -284,9 +300,12 @@ func (m *Mesh) RemoveLocation(id string) error {
 	return nil
 }
 
-// CopyBetween streams an already-encrypted file or folder directly from srcLoc to dstLoc
-// without decrypting or touching disk! If deleteSource is true, trashes the source after copy.
-func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, dstFolderID string, deleteSource bool) error {
+// CopyBetween streams a file or folder directly from srcLoc to dstLoc without touching disk.
+// - Encrypted -> Encrypted: raw ciphertext pass-through (zero decrypt/re-encrypt)
+// - Plain -> Plain: raw plaintext pass-through
+// - Plain -> Encrypted: encrypts filename & stream on the fly
+// - Encrypted -> Plain: decrypts filename & stream on the fly
+func (m *Mesh) CopyBetween(ctx context.Context, c *crypt.Cipher, srcLocID, srcFileID, dstLocID, dstFolderID string, deleteSource bool) error {
 	src, ok := m.Get(srcLocID)
 	if !ok || !src.IsConnected() {
 		return errors.New("source storage location is not connected")
@@ -295,6 +314,9 @@ func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, d
 	if !ok || !dst.IsConnected() {
 		return errors.New("destination storage location is not connected")
 	}
+	srcPlain := m.IsPlain(srcLocID)
+	dstPlain := m.IsPlain(dstLocID)
+
 	if dstFolderID == "" || dstFolderID == "root" {
 		rootID, err := dst.EnsureRootFolder(ctx)
 		if err != nil {
@@ -303,14 +325,28 @@ func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, d
 		dstFolderID = rootID
 	}
 
+	transformName := func(name string) string {
+		if srcPlain == dstPlain || c == nil {
+			return name
+		}
+		if srcPlain && !dstPlain {
+			return c.EncryptSegment(name)
+		}
+		if dec, err := c.DecryptSegment(name); err == nil {
+			return dec
+		}
+		return name
+	}
+
 	var copyRec func(fID, targetParent string) error
 	copyRec = func(fID, targetParent string) error {
 		meta, err := src.GetFile(ctx, fID)
 		if err != nil {
 			return err
 		}
+		targetName := transformName(meta.Name)
 		if meta.IsFolder() {
-			existing, err := dst.FindChildByName(ctx, targetParent, meta.Name, true)
+			existing, err := dst.FindChildByName(ctx, targetParent, targetName, true)
 			if err != nil {
 				return err
 			}
@@ -318,7 +354,7 @@ func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, d
 			if existing != nil {
 				nextParent = existing.ID
 			} else {
-				created, err := dst.CreateFolder(ctx, targetParent, meta.Name)
+				created, err := dst.CreateFolder(ctx, targetParent, targetName)
 				if err != nil {
 					return err
 				}
@@ -336,19 +372,74 @@ func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, d
 			return nil
 		}
 
-		// Enforce destination hard storage cap before transferring any bytes
-		if err := m.CheckQuota(ctx, dstLocID, meta.Size); err != nil {
+		// Estimate destination size & enforce destination hard storage cap before transferring
+		dstSize := meta.Size
+		if srcPlain && !dstPlain {
+			dstSize = crypt.EncryptedSize(meta.Size)
+		} else if !srcPlain && dstPlain {
+			if ps, err := crypt.DecryptedSize(meta.Size); err == nil {
+				dstSize = ps
+			}
+		}
+		if err := m.CheckQuota(ctx, dstLocID, dstSize); err != nil {
 			return err
 		}
 
-		// Stream raw rclone-crypt ciphertext directly from source provider -> destination provider
-		rc, err := src.DownloadRange(ctx, meta.ID, 0, -1)
+		if srcPlain == dstPlain {
+			rc, err := src.DownloadRange(ctx, meta.ID, 0, -1)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rc.Close() }()
+			_, err = dst.UploadFile(ctx, targetParent, targetName, rc, meta.Size)
+			return err
+		}
+
+		if srcPlain && !dstPlain {
+			// Plain -> Encrypted: encrypt on the fly
+			if c == nil {
+				return errors.New("vault cipher required to encrypt file")
+			}
+			rc, err := src.DownloadRange(ctx, meta.ID, 0, -1)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rc.Close() }()
+			encReader, err := c.EncryptReader(rc)
+			if err != nil {
+				return err
+			}
+			_, err = dst.UploadFile(ctx, targetParent, targetName, encReader, dstSize)
+			return err
+		}
+
+		// Encrypted -> Plain: decrypt on the fly
+		if c == nil {
+			return errors.New("vault cipher required to decrypt file")
+		}
+		nonce, err := src.GetFileNonce(ctx, meta.ID)
+		if err != nil {
+			return err
+		}
+		plainSize, err := crypt.DecryptedSize(meta.Size)
+		if err != nil {
+			return err
+		}
+		if plainSize == 0 {
+			_, err = dst.UploadFile(ctx, targetParent, targetName, strings.NewReader(""), 0)
+			return err
+		}
+		plan, err := crypt.PlanRange(0, plainSize-1, meta.Size)
+		if err != nil {
+			return err
+		}
+		rc, err := src.DownloadRange(ctx, meta.ID, plan.EncStart, plan.EncEnd)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rc.Close() }()
-
-		_, err = dst.UploadFile(ctx, targetParent, meta.Name, rc, meta.Size)
+		decReader := c.DecryptRangeReader(nonce, plan, rc)
+		_, err = dst.UploadFile(ctx, targetParent, targetName, decReader, plainSize)
 		return err
 	}
 

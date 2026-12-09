@@ -107,7 +107,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			items := s.decryptWalkEntries(c, entries, searchQ, filterView)
+			items := s.decryptWalkEntries(c, entries, searchQ, filterView, s.mesh.IsPlain(prov.ID()))
 			for i := range items {
 				items[i].LocationID = prov.ID()
 				items[i].LocationName = prov.Name()
@@ -150,7 +150,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items := s.decryptDriveItems(c, rawFiles, searchQ, "")
+	items := s.decryptDriveItems(c, rawFiles, searchQ, "", s.mesh.IsPlain(locID))
 	for i := range items {
 		items[i].LocationID = locID
 		items[i].LocationName = prov.Name()
@@ -170,12 +170,12 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) decryptDriveItems(c *crypt.Cipher, rawFiles []drive.DriveFile, searchQ, viewFilter string) []VaultItem {
+func (s *Server) decryptDriveItems(c *crypt.Cipher, rawFiles []drive.DriveFile, searchQ, viewFilter string, plain bool) []VaultItem {
 	items := make([]VaultItem, 0, len(rawFiles))
 	for _, rf := range rawFiles {
 		name := rf.Name
-		encrypted := true
-		if c.NameMode() == crypt.NameModeStandard {
+		encrypted := !plain
+		if !plain && c.NameMode() == crypt.NameModeStandard {
 			if dec, err := c.DecryptSegment(rf.Name); err == nil {
 				name = dec
 			} else {
@@ -200,7 +200,9 @@ func (s *Server) decryptDriveItems(c *crypt.Cipher, rawFiles []drive.DriveFile, 
 			item.Category = "folder"
 			item.MimeType = drive.FolderMimeType
 		} else {
-			if plainSz, err := crypt.DecryptedSize(rf.Size); err == nil {
+			if plain {
+				item.Size = rf.Size
+			} else if plainSz, err := crypt.DecryptedSize(rf.Size); err == nil {
 				item.Size = plainSz
 			} else {
 				item.Size = rf.Size
@@ -229,7 +231,7 @@ func (s *Server) decryptDriveItems(c *crypt.Cipher, rawFiles []drive.DriveFile, 
 	return items
 }
 
-func (s *Server) decryptWalkEntries(c *crypt.Cipher, entries []drive.VaultWalkEntry, searchQ, viewFilter string) []VaultItem {
+func (s *Server) decryptWalkEntries(c *crypt.Cipher, entries []drive.VaultWalkEntry, searchQ, viewFilter string, plain bool) []VaultItem {
 	raw := make([]drive.DriveFile, len(entries))
 	paths := make(map[string]string, len(entries))
 	for i, e := range entries {
@@ -237,7 +239,7 @@ func (s *Server) decryptWalkEntries(c *crypt.Cipher, entries []drive.VaultWalkEn
 		if len(e.EncParentNames) > 0 {
 			parts := make([]string, len(e.EncParentNames))
 			for j, seg := range e.EncParentNames {
-				if c.NameMode() == crypt.NameModeStandard {
+				if !plain && c.NameMode() == crypt.NameModeStandard {
 					if dec, err := c.DecryptSegment(seg); err == nil {
 						parts[j] = dec
 					} else {
@@ -250,7 +252,7 @@ func (s *Server) decryptWalkEntries(c *crypt.Cipher, entries []drive.VaultWalkEn
 			paths[e.File.ID] = strings.Join(parts, "/")
 		}
 	}
-	items := s.decryptDriveItems(c, raw, searchQ, viewFilter)
+	items := s.decryptDriveItems(c, raw, searchQ, viewFilter, plain)
 	for i := range items {
 		items[i].Path = paths[items[i].ID]
 	}
@@ -284,8 +286,12 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		body.ParentID = rootID
 	}
 
-	encName := c.EncryptSegment(body.Name)
-	created, err := prov.CreateFolder(r.Context(), body.ParentID, encName)
+	plain := s.mesh.IsPlain(prov.ID())
+	targetName := body.Name
+	if !plain {
+		targetName = c.EncryptSegment(body.Name)
+	}
+	created, err := prov.CreateFolder(r.Context(), body.ParentID, targetName)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -345,22 +351,31 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		encReader, err := c.EncryptReader(part)
-		if err != nil {
-			_ = part.Close()
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+		plain := s.mesh.IsPlain(prov.ID())
+		var uploadReader io.Reader = part
+		targetName := filename
+		if !plain {
+			encReader, err := c.EncryptReader(part)
+			if err != nil {
+				_ = part.Close()
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			uploadReader = encReader
+			targetName = c.EncryptSegment(filename)
 		}
 
-		encName := c.EncryptSegment(filename)
-		df, err := prov.UploadFile(r.Context(), parentID, encName, encReader, -1)
+		df, err := prov.UploadFile(r.Context(), parentID, targetName, uploadReader, -1)
 		_ = part.Close()
 		if err != nil {
 			writeError(w, http.StatusBadGateway, fmt.Sprintf("upload %s: %v", filename, err))
 			return
 		}
 
-		plainSize, _ := crypt.DecryptedSize(df.Size)
+		plainSize := df.Size
+		if !plain {
+			plainSize, _ = crypt.DecryptedSize(df.Size)
+		}
 		mimeType, cat := detectMimeAndCategory(filename)
 		uploaded = append(uploaded, VaultItem{
 			ID:            df.ID,
@@ -371,7 +386,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			MimeType:      mimeType,
 			Category:      cat,
 			ModifiedTime:  df.ModifiedTime,
-			Encrypted:     true,
+			Encrypted:     !plain,
 		})
 	}
 
@@ -392,8 +407,13 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "filename is required")
 		return
 	}
+	plain := s.mesh.IsPlain(prov.ID())
 	if body.Size > 0 {
-		if err := s.mesh.CheckQuota(r.Context(), prov.ID(), crypt.EncryptedSize(body.Size)); err != nil {
+		needBytes := body.Size
+		if !plain {
+			needBytes = crypt.EncryptedSize(body.Size)
+		}
+		if err := s.mesh.CheckQuota(r.Context(), prov.ID(), needBytes); err != nil {
 			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
@@ -409,12 +429,16 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 	}
 
 	pr, pw := io.Pipe()
-	encReader, err := c.EncryptReader(pr)
-	if err != nil {
-		_ = pr.Close()
-		_ = pw.Close()
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	var uploadReader io.Reader = pr
+	if !plain {
+		encReader, err := c.EncryptReader(pr)
+		if err != nil {
+			_ = pr.Close()
+			_ = pw.Close()
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		uploadReader = encReader
 	}
 
 	b := make([]byte, 16)
@@ -431,21 +455,29 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 	s.uploads[uploadID] = sess
 	s.mu.Unlock()
 
-	encName := c.EncryptSegment(body.Filename)
-	expectedEncSize := int64(-1)
-	if body.Size >= 0 {
-		expectedEncSize = crypt.EncryptedSize(body.Size)
+	targetName := body.Filename
+	expectedSize := body.Size
+	if !plain {
+		targetName = c.EncryptSegment(body.Filename)
+		if body.Size >= 0 {
+			expectedSize = crypt.EncryptedSize(body.Size)
+		} else {
+			expectedSize = -1
+		}
 	}
 
 	go func() {
 		defer close(sess.doneCh)
-		df, err := prov.UploadFile(context.Background(), parentID, encName, encReader, expectedEncSize)
+		df, err := prov.UploadFile(context.Background(), parentID, targetName, uploadReader, expectedSize)
 		if err != nil {
 			sess.err = err
 			_ = pr.CloseWithError(err)
 			return
 		}
-		plainSize, _ := crypt.DecryptedSize(df.Size)
+		plainSize := df.Size
+		if !plain {
+			plainSize, _ = crypt.DecryptedSize(df.Size)
+		}
 		mimeType, cat := detectMimeAndCategory(body.Filename)
 		sess.result = &VaultItem{
 			ID:            df.ID,
@@ -456,7 +488,7 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 			MimeType:      mimeType,
 			Category:      cat,
 			ModifiedTime:  df.ModifiedTime,
-			Encrypted:     true,
+			Encrypted:     !plain,
 		}
 	}()
 
@@ -533,17 +565,22 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	plain := s.mesh.IsPlain(prov.ID())
 	plainName := meta.Name
-	if c.NameMode() == crypt.NameModeStandard {
+	if !plain && c.NameMode() == crypt.NameModeStandard {
 		if dec, err := c.DecryptSegment(meta.Name); err == nil {
 			plainName = dec
 		}
 	}
 
-	plainSize, err := crypt.DecryptedSize(meta.Size)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "file is not a valid rclone-encrypted file")
-		return
+	plainSize := meta.Size
+	if !plain {
+		var decErr error
+		plainSize, decErr = crypt.DecryptedSize(meta.Size)
+		if decErr != nil {
+			writeError(w, http.StatusUnprocessableEntity, "file is not a valid rclone-encrypted file")
+			return
+		}
 	}
 
 	mimeType, _ := detectMimeAndCategory(plainName)
@@ -573,6 +610,24 @@ func (s *Server) handleStreamFile(w http.ResponseWriter, r *http.Request) {
 		}
 		start, end = sVal, eVal
 		isRange = true
+	}
+
+	if plain {
+		rawStream, err := prov.DownloadRange(r.Context(), fileID, start, end)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		defer func() { _ = rawStream.Close() }()
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		if isRange {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, plainSize))
+			w.WriteHeader(http.StatusPartialContent)
+		} else {
+			w.WriteHeader(http.StatusOK)
+		}
+		_, _ = io.Copy(w, rawStream)
+		return
 	}
 
 	nonce, err := prov.GetFileNonce(r.Context(), fileID)
@@ -619,8 +674,11 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "new name is required")
 		return
 	}
-	encName := c.EncryptSegment(strings.TrimSpace(body.Name))
-	if err := prov.Rename(r.Context(), fileID, encName); err != nil {
+	targetName := strings.TrimSpace(body.Name)
+	if !s.mesh.IsPlain(prov.ID()) {
+		targetName = c.EncryptSegment(targetName)
+	}
+	if err := prov.Rename(r.Context(), fileID, targetName); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -684,7 +742,7 @@ func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Only show items that decrypt cleanly as vault items (when standard name encryption is on)
-	all := s.decryptDriveItems(c, rawFiles, "", "")
+	all := s.decryptDriveItems(c, rawFiles, "", "", s.mesh.IsPlain(prov.ID()))
 	items := make([]VaultItem, 0, len(all))
 	for _, it := range all {
 		if c.NameMode() == crypt.NameModeStandard && !it.Encrypted {
@@ -781,8 +839,11 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 		if seg == "" || seg == "." || seg == ".." {
 			continue
 		}
-		encName := c.EncryptSegment(seg)
-		existing, err := prov.FindChildByName(r.Context(), curID, encName, true)
+		targetName := seg
+		if !s.mesh.IsPlain(prov.ID()) {
+			targetName = c.EncryptSegment(seg)
+		}
+		existing, err := prov.FindChildByName(r.Context(), curID, targetName, true)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
@@ -790,7 +851,7 @@ func (s *Server) handleEnsureFolderPath(w http.ResponseWriter, r *http.Request) 
 		if existing != nil {
 			curID = existing.ID
 		} else {
-			created, err := prov.CreateFolder(r.Context(), curID, encName)
+			created, err := prov.CreateFolder(r.Context(), curID, targetName)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
@@ -833,8 +894,9 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 		return fmt.Sprintf("%s (%d)%s", base, usedNames[p], ext)
 	}
 
+	plain := s.mesh.IsPlain(prov.ID())
 	decryptName := func(raw string) string {
-		if c.NameMode() == crypt.NameModeStandard {
+		if !plain && c.NameMode() == crypt.NameModeStandard {
 			if dec, err := c.DecryptSegment(raw); err == nil {
 				return dec
 			}
@@ -863,11 +925,11 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		encStream, err := prov.DownloadRange(r.Context(), meta.ID, 0, -1)
+		stream, err := prov.DownloadRange(r.Context(), meta.ID, 0, -1)
 		if err != nil {
 			return
 		}
-		defer func() { _ = encStream.Close() }()
+		defer func() { _ = stream.Close() }()
 
 		hdr := &zip.FileHeader{
 			Name:   uniqueZipPath(zipPath),
@@ -878,7 +940,11 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		_, _ = io.Copy(entryWriter, c.DecryptReader(encStream))
+		if plain {
+			_, _ = io.Copy(entryWriter, stream)
+		} else {
+			_, _ = io.Copy(entryWriter, c.DecryptReader(stream))
+		}
 	}
 
 	for _, id := range body.IDs {
@@ -909,7 +975,7 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		folderCount += fc
-		dec := s.decryptWalkEntries(c, entries, "", "")
+		dec := s.decryptWalkEntries(c, entries, "", "", s.mesh.IsPlain(prov.ID()))
 		for i := range dec {
 			dec[i].LocationID = prov.ID()
 			dec[i].LocationName = prov.Name()
@@ -1005,21 +1071,33 @@ func (s *Server) handleUpdateFileContent(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := s.mesh.CheckQuota(r.Context(), prov.ID(), crypt.EncryptedSize(int64(len(body.Content)))); err != nil {
+	plain := s.mesh.IsPlain(prov.ID())
+	needBytes := int64(len(body.Content))
+	if !plain {
+		needBytes = crypt.EncryptedSize(needBytes)
+	}
+	if err := s.mesh.CheckQuota(r.Context(), prov.ID(), needBytes); err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
-	encReader, err := c.EncryptReader(strings.NewReader(body.Content))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	var contentReader io.Reader = strings.NewReader(body.Content)
+	if !plain {
+		encReader, err := c.EncryptReader(contentReader)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		contentReader = encReader
 	}
-	df, err := prov.UpdateFileContent(r.Context(), fileID, encReader)
+	df, err := prov.UpdateFileContent(r.Context(), fileID, contentReader)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	plainSize, _ := crypt.DecryptedSize(df.Size)
+	plainSize := df.Size
+	if !plain {
+		plainSize, _ = crypt.DecryptedSize(df.Size)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":           df.ID,
 		"size":         plainSize,
@@ -1040,7 +1118,7 @@ func (s *Server) handleListFavorites(w http.ResponseWriter, r *http.Request) {
 			raw = append(raw, *f)
 		}
 	}
-	items := s.decryptDriveItems(c, raw, "", "")
+	items := s.decryptDriveItems(c, raw, "", "", false)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

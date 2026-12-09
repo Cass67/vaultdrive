@@ -95,6 +95,9 @@ func (w *WebDAVProvider) EnsureRootFolder(ctx context.Context) (string, error) {
 	}
 	root := strings.Trim(cfg.RootFolder, "/")
 	if root == "" {
+		if cfg.Plain {
+			return "", nil
+		}
 		root = "VaultDrive"
 	}
 	resp, err := w.do(ctx, "MKCOL", root+"/", nil, nil)

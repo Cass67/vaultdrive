@@ -71,6 +71,8 @@ type LocationConfig struct {
 	Password string `json:"password,omitempty"`
 	// Optional hard storage cap in bytes (0 = use provider's own limit; prevents free-tier overages on R2/B2/S3)
 	MaxBytes int64 `json:"maxBytes,omitempty"`
+	// Plain enables unencrypted passthrough mode so existing cloud files can be browsed/streamed as-is.
+	Plain bool `json:"plain,omitempty"`
 }
 
 // OAuthAppCreds stores reusable OAuth client credentials per provider kind (onedrive, dropbox, gdrive).

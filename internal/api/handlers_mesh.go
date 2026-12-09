@@ -144,7 +144,8 @@ func (s *Server) handleLocationOAuthCallback(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleMeshTransfer(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireReady(w, r); !ok {
+	c, ok := s.requireReady(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -167,7 +168,7 @@ func (s *Server) handleMeshTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	transferred := 0
 	for _, id := range body.IDs {
-		if err := s.mesh.CopyBetween(r.Context(), body.SrcLoc, id, body.DstLoc, body.DstFolderID, body.Move); err != nil {
+		if err := s.mesh.CopyBetween(r.Context(), c, body.SrcLoc, id, body.DstLoc, body.DstFolderID, body.Move); err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}

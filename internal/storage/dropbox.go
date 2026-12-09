@@ -200,10 +200,14 @@ func (d *DropboxProvider) EnsureRootFolder(ctx context.Context) (string, error) 
 	if !ok {
 		return "", ErrNotConnected
 	}
-	root := "/" + strings.Trim(cfg.RootFolder, "/")
-	if root == "/" {
-		root = "/VaultDrive"
+	trimmed := strings.Trim(cfg.RootFolder, "/")
+	if trimmed == "" {
+		if cfg.Plain {
+			return "", nil
+		}
+		trimmed = "VaultDrive"
 	}
+	root := "/" + trimmed
 	// Create if missing; ignore conflict error if it already exists
 	_ = d.apiPOST(ctx, "/files/create_folder_v2", map[string]any{"path": root, "autorename": false}, nil)
 	return root, nil

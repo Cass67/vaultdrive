@@ -15,7 +15,7 @@
     <title>VaultDrive — Encrypted Google Drive Cloud</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=18" />
+    <link rel="stylesheet" href="/styles.css?v=19" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -369,14 +369,33 @@
               />
             </div>
             <div class="field">
-              <label>Encrypted Root Folder / Prefix</label>
+              <label id="loc-root-label">Encrypted Root Folder / Prefix</label>
               <input
                 id="loc-root"
                 class="input"
                 name="rootFolder"
                 value="VaultDrive"
-                required
               />
+            </div>
+            <div class="field" style="margin-bottom: 12px">
+              <label
+                style="
+                  display: flex;
+                  align-items: center;
+                  gap: 8px;
+                  cursor: pointer;
+                  text-transform: none;
+                  letter-spacing: 0;
+                  font-size: 12px;
+                  color: var(--text);
+                "
+              >
+                <input id="loc-plain" type="checkbox" name="plain" />
+                <span
+                  >🔓 Unencrypted / Passthrough Mode (browse existing cloud
+                  files as-is)</span
+                >
+              </label>
             </div>
             <div class="field">
               <label
@@ -523,6 +542,6 @@
     <!-- Toast Container -->
     <div id="toasts" class="toasts"></div>
 
-    <script type="module" src="/app.js?v=18"></script>
+    <script type="module" src="/app.js?v=19"></script>
   </body>
 </html>

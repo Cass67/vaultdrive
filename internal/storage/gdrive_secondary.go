@@ -151,8 +151,11 @@ func (g *SecondaryGDriveProvider) EnsureRootFolder(ctx context.Context) (string,
 			return f.ID, nil
 		}
 	}
-	name := cfg.RootFolder
+	name := strings.Trim(cfg.RootFolder, "/")
 	if name == "" {
+		if cfg.Plain {
+			return "root", nil
+		}
 		name = "VaultDrive"
 	}
 	existing, err := g.FindChildByName(ctx, "root", name, true)
