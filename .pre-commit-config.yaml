@@ -1,0 +1,231 @@
+repos:
+
+# repo-guard:base:start
+  - repo: local
+    hooks:
+      - id: risky-filenames
+        name: risky filenames
+        entry: |-
+          bash -lc '
+            status=0
+            for f in "$@"; do
+              b=${f##*/}
+              case "$b" in
+                .env.example|.env.sample|.env.template)
+                  # Placeholder templates are meant to be committed, at any depth;
+                  # the *env* globs below would otherwise block them.
+                  continue
+                  ;;
+              esac
+              risky=0
+              # Name patterns are checked against the basename as well as the
+              # full path, so deploy/id_rsa is caught like id_rsa.
+              for p in "$b" "$f"; do
+                case "$p" in
+                  .env|.env.*|*.env|*env*|*.local|*.secret|*.secrets|*.token|*.tokens) risky=1 ;;
+                  *.pem|*.key|*.p12|*.pfx|*.crt|*.csr|*.ovpn|*.asc|*.kdbx) risky=1 ;;
+                  *.jks|*.keystore) risky=1 ;;
+                  *.sqlite|*.sqlite3|*.db|*.rdb|*.bak|*.backup|*.gpg|*.age) risky=1 ;;
+                  *.tfstate|*.tfstate.*|kubeconfig|*.kubeconfig|.htpasswd) risky=1 ;;
+                  id_rsa|id_rsa.*|id_ed25519|id_ed25519.*) risky=1 ;;
+                  id_ecdsa|id_ecdsa.*|id_dsa|id_dsa.*) risky=1 ;;
+                  known_hosts|authorized_keys|auth.json|auth.json.*) risky=1 ;;
+                  credentials|credentials.*) risky=1 ;;
+                  secrets|secrets.*|.npmrc|.pypirc|.netrc|.envrc|.git-credentials) risky=1 ;;
+                  history.jsonl) risky=1 ;;
+                esac
+              done
+              # Directory patterns match at any depth, like the .gitignore template.
+              case "/$f" in
+                */.docker/config.json|*/.aws/*|*/.ssh/*|*/.gnupg/*|*/.config/*) risky=1 ;;
+                */Library/Keychains/*|*/sessions/*|*/log/*) risky=1 ;;
+                */Library/Application\ Support/Google/Chrome/*) risky=1 ;;
+                */Library/Application\ Support/Chromium/*) risky=1 ;;
+                */Library/Application\ Support/BraveSoftware/*) risky=1 ;;
+                */Library/Application\ Support/Firefox/*) risky=1 ;;
+              esac
+              if [ "$risky" -eq 1 ]; then
+                printf "refusing risky path=%s\n" "$f"
+                status=1
+              fi
+            done
+            exit "$status"
+          ' --
+        language: system
+      - id: large-files
+        name: large files and model weights
+        entry: |-
+          bash -lc '
+            # One bad git add of weights or a backup bloats history for good.
+            max_kb=${REPO_GUARD_MAX_FILE_KB:-5120}
+            status=0
+            for f in "$@"; do
+              # LFS files are pointers in git but full size on disk.
+              case "$(git check-attr filter -- "$f")" in
+                *": filter: lfs") continue ;;
+              esac
+              case "${f##*/}" in
+                *.gguf|*.safetensors|*.ckpt|*.pt|*.pth|*.onnx|*.ggml) ;;
+                *.qcow2|*.vmdk|*.vdi|*.iso|*.zst|*.7z|*.rar|*.tar) ;;
+                *)
+                  if [ ! -f "$f" ]; then continue; fi
+                  kb=$(( ($(wc -c <"$f") + 1023) / 1024 ))
+                  if [ "$kb" -le "$max_kb" ]; then continue; fi
+                  ;;
+              esac
+              printf "refusing large or binary-artifact file=%s " "$f"
+              printf "(limit %s KiB via REPO_GUARD_MAX_FILE_KB; use Git LFS)\n" "$max_kb"
+              status=1
+            done
+            exit "$status"
+          ' --
+        language: system
+      - id: merge-conflict
+        name: merge conflict markers
+        entry: >-
+          bash -lc 'if [ "$#" -eq 0 ]; then exit 0; fi; rg -n --
+          "^(<<<<<<<|=======|>>>>>>>)" "$@"; status=$?; if [ "$status" -eq
+          1 ]; then exit 0; fi; exit "$status"'
+        language: system
+        types: [text]
+      - id: trailing-whitespace
+        name: trailing whitespace
+        entry: >-
+          bash -lc 'if [ "$#" -eq 0 ]; then exit 0; fi; rg -n --
+          "[[:blank:]]$" "$@"; status=$?; if [ "$status" -eq 1 ]; then exit
+          0; fi; exit "$status"'
+        language: system
+        types: [text]
+      - id: detect-private-key
+        name: private key markers
+        entry: >-
+          bash -lc 'if [ "$#" -eq 0 ]; then exit 0; fi; rg -n --
+          "-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----" "$@"; status=$?; if
+          [ "$status" -eq 1 ]; then exit 0; fi; exit "$status"'
+        language: system
+        types: [text]
+      - id: gitleaks
+        name: gitleaks
+        entry: gitleaks git --pre-commit --staged --redact
+        language: system
+        pass_filenames: false
+# repo-guard:base:end
+
+# repo-guard:go:start
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: bash -lc 'gofmt -w "$@"'
+        language: system
+        files: \.go$
+      - id: goimports
+        name: goimports
+        entry: bash -lc 'goimports -w "$@"'
+        language: system
+        files: \.go$
+      - id: go-vet
+        name: go vet
+        entry: go vet ./...
+        language: system
+        files: \.go$
+        pass_filenames: false
+      - id: go-test
+        name: go test
+        entry: go test ./...
+        language: system
+        files: \.(go|js|html|tmpl)$
+        pass_filenames: false
+      - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run --new-from-rev=HEAD
+        language: system
+        files: \.go$
+        pass_filenames: false
+      - id: govulncheck
+        name: govulncheck
+        entry: govulncheck ./...
+        language: system
+        files: \.go$
+        pass_filenames: false
+# repo-guard:go:end
+
+# repo-guard:javascript:start
+  - repo: local
+    hooks:
+      - id: eslint
+        name: eslint
+        entry: >-
+          bash -lc 'has_cfg=0; for c in eslint.config.js eslint.config.mjs
+          eslint.config.cjs eslint.config.ts eslint.config.mts eslint.config.cts
+          .eslintrc .eslintrc.js .eslintrc.cjs .eslintrc.json .eslintrc.yaml
+          .eslintrc.yml; do [ -e "$c" ] && has_cfg=1 && break; done; if [
+          "$has_cfg" -eq 0 ] && [ -f package.json ] && grep -q
+          "\"eslintConfig\"" package.json; then has_cfg=1; fi; if [ "$has_cfg"
+          -eq 0 ]; then exit 0; fi; if [ -x ./node_modules/.bin/eslint ]; then
+          ./node_modules/.bin/eslint "$@"; else eslint "$@"; fi' --
+        language: system
+        files: \.(js|jsx|mjs|cjs)$
+      - id: prettier
+        name: prettier
+        entry: >-
+          bash -lc 'if [ -x ./node_modules/.bin/prettier ]; then
+          ./node_modules/.bin/prettier --write "$@"; else prettier --write
+          "$@"; fi' --
+        language: system
+        files: \.(js|jsx|mjs|cjs|json|md|yaml|yml)$
+        exclude: ^\.pre-commit-config\.yaml$
+# repo-guard:javascript:end
+
+# repo-guard:containers:start
+  - repo: local
+    hooks:
+      - id: trivy-fs
+        name: trivy filesystem scan
+        entry: >-
+          bash -lc 'trivy fs --severity HIGH,CRITICAL --exit-code 1 .'
+        language: system
+        pass_filenames: false
+      - id: trivy-config
+        name: trivy config scan
+        entry: >-
+          bash -lc 'trivy config --severity HIGH,CRITICAL --exit-code 1 .'
+        language: system
+        pass_filenames: false
+# repo-guard:containers:end
+
+# repo-guard:osv:start
+  - repo: local
+    hooks:
+      - id: osv-scanner
+        name: osv-scanner (dependency vulnerabilities)
+        entry: >-
+          bash -lc 'args=(); for f in "$@"; do args+=(-L "$f"); done;
+          osv-scanner scan source "${args[@]}"' --
+        language: system
+        files: |
+          (?x)(^|/)(
+            package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|
+            bun\.lock|deno\.lock|composer\.lock|Gemfile\.lock|go\.mod|Cargo\.lock|
+            uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock|requirements[^/]*\.txt|
+            gradle\.lockfile|mix\.lock|pubspec\.lock|packages\.lock\.json
+          )$
+# repo-guard:osv:end
+
+# repo-guard:semgrep:start
+  - repo: local
+    hooks:
+      - id: semgrep
+        name: semgrep (SAST)
+        entry: >-
+          bash -lc 'cfg=p/default; for c in .semgrep.yml .semgrep.yaml; do if [
+          -e "$c" ]; then cfg=$c; break; fi; done; base=(); if git rev-parse -q
+          --verify HEAD >/dev/null; then base=(--baseline-commit HEAD); fi;
+          semgrep scan --config "$cfg" --error --metrics off --quiet
+          --disable-version-check "${base[@]}" "$@"' --
+        language: system
+        types_or: [
+          python, go, javascript, jsx, ts, tsx, shell, c, c++, rust, swift,
+          ruby, java, php, dockerfile, terraform,
+        ]
+# repo-guard:semgrep:end

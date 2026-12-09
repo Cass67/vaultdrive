@@ -1,0 +1,17 @@
+{
+  "name": "VaultDrive",
+  "short_name": "VaultDrive",
+  "description": "Encrypted Google Drive Cloud & MEGA Migrator",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d1015",
+  "theme_color": "#d9232e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
