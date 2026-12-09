@@ -45,13 +45,20 @@ func (o *OneDriveProvider) IsConnected() bool {
 
 func (o *OneDriveProvider) oauthCfg() (*oauth2.Config, error) {
 	cfg, ok := o.getCfg()
-	if !ok || cfg.ClientID == "" || cfg.ClientSecret == "" {
+	if !ok {
+		return nil, ErrNotConnected
+	}
+	cid, csec := cfg.ClientID, cfg.ClientSecret
+	if cid == "" || csec == "" {
+		cid, csec = o.store.ProviderOAuthCredentials("onedrive")
+	}
+	if cid == "" || csec == "" {
 		return nil, errors.New("onedrive client ID and client secret are not configured")
 	}
 	return &oauth2.Config{
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.ClientSecret,
-		RedirectURL:  o.redirectURI(),
+		ClientID:     cid,
+		ClientSecret: csec,
+		RedirectURL:  o.fixedRedirectURI("onedrive"),
 		Scopes:       []string{"Files.ReadWrite", "offline_access", "User.Read"},
 		Endpoint:     microsoftEndpoint,
 	}, nil

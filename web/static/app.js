@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=11";
+import { api } from "./api.js?v=12";
 
 const state = {
   status: null,
@@ -1941,12 +1941,25 @@ function openAddLocationModal() {
 
   const syncFields = () => {
     const k = kindSel.value;
+    const ready = Boolean(state.status?.providerOAuthReady?.[k]);
+    const redir = state.status?.providerRedirectUris?.[k] || "";
     $("#loc-oauth-fields").classList.toggle(
       "hidden",
       k === "s3" || k === "webdav",
     );
+    $("#loc-oauth-ready").classList.toggle("hidden", !ready);
+    $("#loc-oauth-inputs").classList.toggle("hidden", ready);
     $("#loc-s3-fields").classList.toggle("hidden", k !== "s3");
     $("#loc-webdav-fields").classList.toggle("hidden", k !== "webdav");
+
+    const helpers = {
+      onedrive: `One-time setup: <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener" style="color:#60a5fa;">Open Azure App Registrations ↗</a> → Register Web app with Redirect URI: <code>${esc(redir)}</code>`,
+      dropbox: `One-time setup: <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener" style="color:#60a5fa;">Open Dropbox App Console ↗</a> → Create Scoped app with Redirect URI: <code>${esc(redir)}</code>`,
+      gdrive: `Uses your existing Google OAuth app (Redirect URI: <code>${esc(redir)}</code>) — add unlimited Google accounts or extra vault folders in 1 click!`,
+      s3: `No OAuth needed! Works with <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener" style="color:#60a5fa;">Cloudflare R2 (10 GB free) ↗</a>, <a href="https://secure.backblaze.com/b2_buckets.htm" target="_blank" rel="noopener" style="color:#60a5fa;">Backblaze B2 (10 GB free) ↗</a>, and OCI Object Storage (20 GB free).`,
+      webdav: `No OAuth needed! Generate an App Password in <a href="https://app.koofr.net/" target="_blank" rel="noopener" style="color:#60a5fa;">Koofr (10 GB free) ↗</a>, InfiniCLOUD (20 GB free), or Nextcloud.`,
+    };
+    $("#loc-helper-box").innerHTML = helpers[k] || "";
   };
   kindSel.onchange = syncFields;
   syncFields();

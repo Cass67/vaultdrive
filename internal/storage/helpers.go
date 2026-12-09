@@ -68,8 +68,12 @@ func (b *locBase) Name() string {
 	return b.locID
 }
 
-func (b *locBase) redirectURI() string {
-	return strings.TrimRight(b.store.Env().BaseURL, "/") + "/api/locations/" + b.locID + "/oauth/callback"
+func (b *locBase) fixedRedirectURI(kind string) string {
+	base := strings.TrimRight(b.store.Env().BaseURL, "/")
+	if kind == "gdrive" {
+		return base + "/api/auth/google/callback"
+	}
+	return base + "/api/oauth/" + kind + "/callback"
 }
 
 func (b *locBase) InvalidateWalkCache() {

@@ -47,13 +47,20 @@ func (d *DropboxProvider) IsConnected() bool {
 
 func (d *DropboxProvider) oauthCfg() (*oauth2.Config, error) {
 	cfg, ok := d.getCfg()
-	if !ok || cfg.ClientID == "" || cfg.ClientSecret == "" {
+	if !ok {
+		return nil, ErrNotConnected
+	}
+	cid, csec := cfg.ClientID, cfg.ClientSecret
+	if cid == "" || csec == "" {
+		cid, csec = d.store.ProviderOAuthCredentials("dropbox")
+	}
+	if cid == "" || csec == "" {
 		return nil, errors.New("dropbox app key and app secret are not configured")
 	}
 	return &oauth2.Config{
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.ClientSecret,
-		RedirectURL:  d.redirectURI(),
+		ClientID:     cid,
+		ClientSecret: csec,
+		RedirectURL:  d.fixedRedirectURI("dropbox"),
 		Endpoint:     dropboxEndpoint,
 	}, nil
 }

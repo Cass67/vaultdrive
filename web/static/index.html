@@ -15,7 +15,7 @@
     <title>VaultDrive — Encrypted Google Drive Cloud</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=11" />
+    <link rel="stylesheet" href="/styles.css?v=12" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -368,23 +368,51 @@
               />
             </div>
 
+            <div
+              id="loc-helper-box"
+              class="code-box"
+              style="
+                margin-bottom: 12px;
+                font-family: inherit;
+                line-height: 1.45;
+              "
+            ></div>
+
             <div id="loc-oauth-fields">
-              <div class="field">
-                <label>OAuth Client ID / App Key</label>
-                <input
-                  class="input"
-                  name="clientId"
-                  placeholder="Paste OAuth Client ID (leave blank for GDrive to reuse primary)"
-                />
+              <div
+                id="loc-oauth-ready"
+                class="hidden"
+                style="
+                  margin-bottom: 12px;
+                  padding: 10px 12px;
+                  border-radius: 8px;
+                  background: rgba(16, 185, 129, 0.12);
+                  border: 1px solid rgba(16, 185, 129, 0.3);
+                  font-size: 12px;
+                  color: #34d399;
+                "
+              >
+                ✅ Provider OAuth app is already configured — click
+                <b>Add to Storage Mesh</b> for 1-click sign-in!
               </div>
-              <div class="field">
-                <label>OAuth Client Secret / App Secret</label>
-                <input
-                  class="input"
-                  name="clientSecret"
-                  type="password"
-                  placeholder="Paste OAuth Client Secret"
-                />
+              <div id="loc-oauth-inputs">
+                <div class="field">
+                  <label>OAuth Client ID / App Key</label>
+                  <input
+                    class="input"
+                    name="clientId"
+                    placeholder="Paste OAuth Client ID (only needed once per provider)"
+                  />
+                </div>
+                <div class="field">
+                  <label>OAuth Client Secret / App Secret</label>
+                  <input
+                    class="input"
+                    name="clientSecret"
+                    type="password"
+                    placeholder="Paste OAuth Client Secret"
+                  />
+                </div>
               </div>
             </div>
 
@@ -463,6 +491,6 @@
     <!-- Toast Container -->
     <div id="toasts" class="toasts"></div>
 
-    <script type="module" src="/app.js?v=11"></script>
+    <script type="module" src="/app.js?v=12"></script>
   </body>
 </html>

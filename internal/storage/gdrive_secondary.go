@@ -59,7 +59,7 @@ func (g *SecondaryGDriveProvider) oauthCfg() (*oauth2.Config, error) {
 	return &oauth2.Config{
 		ClientID:     cid,
 		ClientSecret: csec,
-		RedirectURL:  g.redirectURI(),
+		RedirectURL:  g.fixedRedirectURI("gdrive"),
 		Scopes:       []string{"https://www.googleapis.com/auth/drive"},
 		Endpoint:     gdEndpoint,
 	}, nil

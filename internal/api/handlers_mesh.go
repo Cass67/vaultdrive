@@ -55,8 +55,12 @@ func (s *Server) handleAddLocation(w http.ResponseWriter, r *http.Request) {
 		"kind":       loc.Kind,
 		"rootFolder": loc.RootFolder,
 	}
-	if loc.Kind == "onedrive" || loc.Kind == "dropbox" || loc.Kind == "gdrive" {
-		resp["redirectUri"] = baseURL + "/api/locations/" + loc.ID + "/oauth/callback"
+	switch loc.Kind {
+	case "gdrive":
+		resp["redirectUri"] = baseURL + "/api/auth/google/callback"
+		resp["oauthStartUrl"] = "/api/locations/" + loc.ID + "/oauth/start"
+	case "onedrive", "dropbox":
+		resp["redirectUri"] = baseURL + "/api/oauth/" + loc.Kind + "/callback"
 		resp["oauthStartUrl"] = "/api/locations/" + loc.ID + "/oauth/start"
 	}
 	writeJSON(w, http.StatusCreated, resp)
@@ -92,9 +96,9 @@ func (s *Server) handleLocationOAuthStart(w http.ResponseWriter, r *http.Request
 
 	s.mu.Lock()
 	if len(s.oauthCSRF) > 100 {
-		s.oauthCSRF = make(map[string]struct{})
+		s.oauthCSRF = make(map[string]string)
 	}
-	s.oauthCSRF[state] = struct{}{}
+	s.oauthCSRF[state] = id
 	s.mu.Unlock()
 
 	authURL, err := prov.AuthURL(state)
@@ -105,25 +109,24 @@ func (s *Server) handleLocationOAuthStart(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
-func (s *Server) handleLocationOAuthCallback(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFixedOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("error") != "" {
 		http.Redirect(w, r, "/?authError=oauth_denied", http.StatusFound)
 		return
 	}
-	id := r.PathValue("id")
 	state := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
 
 	s.mu.Lock()
-	_, valid := s.oauthCSRF[state]
+	locID, valid := s.oauthCSRF[state]
 	delete(s.oauthCSRF, state)
 	s.mu.Unlock()
 
-	if !valid || code == "" {
+	if !valid || code == "" || locID == "" {
 		http.Redirect(w, r, "/?authError=invalid_state", http.StatusFound)
 		return
 	}
-	prov, ok := s.mesh.Get(id)
+	prov, ok := s.mesh.Get(locID)
 	if !ok {
 		http.Redirect(w, r, "/?authError=unknown_location", http.StatusFound)
 		return
@@ -134,6 +137,10 @@ func (s *Server) handleLocationOAuthCallback(w http.ResponseWriter, r *http.Requ
 	}
 	_, _ = prov.EnsureRootFolder(r.Context())
 	http.Redirect(w, r, "/?connected=1", http.StatusFound)
+}
+
+func (s *Server) handleLocationOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	s.handleFixedOAuthCallback(w, r)
 }
 
 func (s *Server) handleMeshTransfer(w http.ResponseWriter, r *http.Request) {

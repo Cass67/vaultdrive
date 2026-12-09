@@ -188,8 +188,16 @@ func (m *Mesh) Summaries(ctx context.Context) ([]LocationSummary, int64, int64) 
 				sum.RootFolder = cfg.RootFolder
 				switch cfg.Kind {
 				case "onedrive", "dropbox", "gdrive":
-					sum.Configured = cfg.ClientID != "" && cfg.ClientSecret != ""
-					sum.RedirectURI = baseURL + "/api/locations/" + cfg.ID + "/oauth/callback"
+					cid, csec := cfg.ClientID, cfg.ClientSecret
+					if cid == "" || csec == "" {
+						cid, csec = m.store.ProviderOAuthCredentials(cfg.Kind)
+					}
+					sum.Configured = cid != "" && csec != ""
+					if cfg.Kind == "gdrive" {
+						sum.RedirectURI = baseURL + "/api/auth/google/callback"
+					} else {
+						sum.RedirectURI = baseURL + "/api/oauth/" + cfg.Kind + "/callback"
+					}
 				case "s3":
 					sum.Configured = cfg.Endpoint != "" && cfg.Bucket != "" && cfg.AccessKey != "" && cfg.SecretKey != ""
 				case "webdav":
@@ -233,6 +241,16 @@ func (m *Mesh) AddLocation(loc config.LocationConfig) (config.LocationConfig, er
 	loc.ID = loc.Kind + "-" + hex.EncodeToString(b)
 
 	if err := m.store.Update(func(st *config.PersistedState) {
+		// Save reusable OAuth app credentials per provider kind so future accounts are 1-click!
+		if (loc.Kind == "onedrive" || loc.Kind == "dropbox") && loc.ClientID != "" && loc.ClientSecret != "" {
+			if st.ProviderOAuth == nil {
+				st.ProviderOAuth = make(map[string]config.OAuthAppCreds)
+			}
+			st.ProviderOAuth[loc.Kind] = config.OAuthAppCreds{
+				ClientID:     loc.ClientID,
+				ClientSecret: loc.ClientSecret,
+			}
+		}
 		st.Locations = append(st.Locations, loc)
 	}); err != nil {
 		return loc, err

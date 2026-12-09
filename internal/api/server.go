@@ -30,7 +30,7 @@ type Server struct {
 
 	mu        sync.RWMutex
 	cipher    *crypt.Cipher
-	oauthCSRF map[string]struct{}
+	oauthCSRF map[string]string // state -> locationID
 	uploads   map[string]*uploadSession
 }
 
@@ -46,7 +46,7 @@ func NewServer(store *config.Store, dc *drive.Client, webFS fs.FS) *Server {
 		webFS:       webFS,
 		sec:         sec,
 		shares:      newShareStore(),
-		oauthCSRF:   make(map[string]struct{}),
+		oauthCSRF:   make(map[string]string),
 		uploads:     make(map[string]*uploadSession),
 	}
 	// Background auto-lock reaper: wipes in-memory cipher once all sessions expire
@@ -133,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/locations/{id}", s.handleRemoveLocation)
 	mux.HandleFunc("GET /api/locations/{id}/oauth/start", s.handleLocationOAuthStart)
 	mux.HandleFunc("GET /api/locations/{id}/oauth/callback", s.handleLocationOAuthCallback)
+	mux.HandleFunc("GET /api/oauth/{kind}/callback", s.handleFixedOAuthCallback)
 	mux.HandleFunc("POST /api/mesh/transfer", s.handleMeshTransfer)
 
 	// Embedded Web PWA + SPA fallback

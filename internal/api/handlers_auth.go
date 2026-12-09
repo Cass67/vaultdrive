@@ -57,11 +57,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	locs, meshUsage, meshLimit := s.mesh.Summaries(r.Context())
+	baseURL := strings.TrimRight(s.store.Env().BaseURL, "/")
+	odID, odSec := s.store.ProviderOAuthCredentials("onedrive")
+	dbxID, dbxSec := s.store.ProviderOAuthCredentials("dropbox")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"googleConfigured":    googleConfigured,
 		"googleConnected":     googleConnected,
-		"googleRedirectUri":   strings.TrimRight(s.store.Env().BaseURL, "/") + "/api/auth/google/callback",
+		"googleRedirectUri":   baseURL + "/api/auth/google/callback",
 		"driveAbout":          about,
 		"driveRootFolderName": st.DriveRootFolderName,
 		"vaultInitialized":    vaultInitialized,
@@ -72,6 +75,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"locations":           locs,
 		"meshUsage":           meshUsage,
 		"meshLimit":           meshLimit,
+		"providerOAuthReady": map[string]bool{
+			"gdrive":   googleConfigured,
+			"onedrive": odID != "" && odSec != "",
+			"dropbox":  dbxID != "" && dbxSec != "",
+		},
+		"providerRedirectUris": map[string]string{
+			"gdrive":   baseURL + "/api/auth/google/callback",
+			"onedrive": baseURL + "/api/oauth/onedrive/callback",
+			"dropbox":  baseURL + "/api/oauth/dropbox/callback",
+		},
 	})
 }
 
@@ -120,9 +133,9 @@ func (s *Server) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	if len(s.oauthCSRF) > 100 {
-		s.oauthCSRF = make(map[string]struct{})
+		s.oauthCSRF = make(map[string]string)
 	}
-	s.oauthCSRF[state] = struct{}{}
+	s.oauthCSRF[state] = "primary"
 	s.mu.Unlock()
 
 	authURL, err := s.driveClient.AuthURL(state)
@@ -142,12 +155,26 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("code")
 
 	s.mu.Lock()
-	_, valid := s.oauthCSRF[state]
+	locID, valid := s.oauthCSRF[state]
 	delete(s.oauthCSRF, state)
 	s.mu.Unlock()
 
 	if !valid || code == "" {
 		http.Redirect(w, r, "/?authError=invalid_state", http.StatusFound)
+		return
+	}
+	if locID != "" && locID != "primary" {
+		prov, ok := s.mesh.Get(locID)
+		if !ok {
+			http.Redirect(w, r, "/?authError=unknown_location", http.StatusFound)
+			return
+		}
+		if err := prov.ExchangeCode(r.Context(), code); err != nil {
+			http.Redirect(w, r, "/?authError=token_exchange_failed", http.StatusFound)
+			return
+		}
+		_, _ = prov.EnsureRootFolder(r.Context())
+		http.Redirect(w, r, "/?connected=1", http.StatusFound)
 		return
 	}
 	if err := s.driveClient.ExchangeCode(r.Context(), code); err != nil {

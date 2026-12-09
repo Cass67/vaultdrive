@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/Cass67/vaultdrive/internal/crypt"
@@ -70,6 +71,12 @@ type LocationConfig struct {
 	Password string `json:"password,omitempty"`
 }
 
+// OAuthAppCreds stores reusable OAuth client credentials per provider kind (onedrive, dropbox, gdrive).
+type OAuthAppCreds struct {
+	ClientID     string `json:"clientId,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+}
+
 // PersistedState stores non-secret vault settings, locations, and provider tokens on disk.
 // The vault master passphrase is NEVER stored on disk — only an encrypted check token.
 type PersistedState struct {
@@ -83,6 +90,7 @@ type PersistedState struct {
 	FavoriteIDs         []string                 `json:"favoriteIds,omitempty"`
 	AutoLockMinutes     int                      `json:"autoLockMinutes,omitempty"`
 	Locations           []LocationConfig         `json:"locations,omitempty"`
+	ProviderOAuth       map[string]OAuthAppCreds `json:"providerOAuth,omitempty"`
 }
 
 // Store manages thread-safe persistence of state.json in DataDir.
@@ -142,7 +150,35 @@ func (s *Store) Get() PersistedState {
 			cp.Locations[i] = loc
 		}
 	}
+	if len(s.state.ProviderOAuth) > 0 {
+		cp.ProviderOAuth = make(map[string]OAuthAppCreds, len(s.state.ProviderOAuth))
+		for k, v := range s.state.ProviderOAuth {
+			cp.ProviderOAuth[k] = v
+		}
+	}
 	return cp
+}
+
+// ProviderOAuthCredentials returns reusable OAuth Client ID & Secret for a provider kind
+// (checking env vars first, then saved ProviderOAuth, then legacy Google creds).
+func (s *Store) ProviderOAuthCredentials(kind string) (clientID, clientSecret string) {
+	if kind == "gdrive" {
+		return s.GoogleCredentials()
+	}
+	envPrefix := strings.ToUpper(kind)
+	clientID = os.Getenv(envPrefix + "_CLIENT_ID")
+	clientSecret = os.Getenv(envPrefix + "_CLIENT_SECRET")
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if creds, ok := s.state.ProviderOAuth[kind]; ok {
+		if clientID == "" {
+			clientID = creds.ClientID
+		}
+		if clientSecret == "" {
+			clientSecret = creds.ClientSecret
+		}
+	}
+	return clientID, clientSecret
 }
 
 // GoogleCredentials returns effective Google OAuth credentials (env overrides stored).
