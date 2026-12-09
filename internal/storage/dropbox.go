@@ -61,7 +61,14 @@ func (d *DropboxProvider) oauthCfg() (*oauth2.Config, error) {
 		ClientID:     cid,
 		ClientSecret: csec,
 		RedirectURL:  d.fixedRedirectURI("dropbox"),
-		Endpoint:     dropboxEndpoint,
+		Scopes: []string{
+			"account_info.read",
+			"files.metadata.read",
+			"files.metadata.write",
+			"files.content.read",
+			"files.content.write",
+		},
+		Endpoint: dropboxEndpoint,
 	}, nil
 }
 

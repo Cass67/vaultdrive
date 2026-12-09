@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=15";
+import { api } from "./api.js?v=16";
 
 const state = {
   status: null,
@@ -2042,6 +2042,13 @@ function openAddLocationModal() {
     };
     $("#loc-helper-box").innerHTML = helpers[preset] || "";
   };
+  const changeKeysBtn = $("#loc-change-keys");
+  if (changeKeysBtn) {
+    changeKeysBtn.onclick = (e) => {
+      e.preventDefault();
+      $("#loc-oauth-inputs").classList.toggle("hidden");
+    };
+  }
   kindSel.onchange = syncFields;
   syncFields();
 
