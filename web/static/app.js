@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=22";
+import { api } from "./api.js?v=23";
 
 const state = {
   status: null,
@@ -2062,6 +2062,10 @@ function openTransferModal(item, srcLoc) {
   const modal = $("#transfer-modal");
   const dstSel = $("#transfer-dst-loc");
   const modeSel = $("#transfer-dst-mode");
+  const pathEl = $("#transfer-path");
+  const foldersEl = $("#transfer-folders");
+  const upBtn = $("#transfer-up-btn");
+  const mkdirBtn = $("#transfer-mkdir-btn");
   const connected = (state.locations || []).filter((l) => l.connected);
   dstSel.innerHTML = connected
     .map(
@@ -2075,7 +2079,97 @@ function openTransferModal(item, srcLoc) {
   const srcPlain = state.plainMode || !item.encrypted;
   $("#transfer-summary").textContent =
     `${item.isFolder ? "📁" : "📄"} ${item.name} (${srcPlain ? "Unencrypted" : "Encrypted"})`;
+
+  let dstTrail = [{ id: "root", name: "/" }];
+
+  const loadDstFolders = async () => {
+    const dstLoc = dstSel.value;
+    const dstPlain = modeSel.value === "plain";
+    const cur = dstTrail[dstTrail.length - 1];
+    pathEl.textContent =
+      "📁 " +
+      (dstTrail.length === 1
+        ? dstPlain
+          ? "/ (Drive Root)"
+          : "/VaultDrive"
+        : dstTrail
+            .slice(1)
+            .map((t) => t.name)
+            .join(" / "));
+    upBtn.classList.toggle("hidden", dstTrail.length <= 1);
+    foldersEl.innerHTML = `<div class="muted" style="padding:10px;font-size:12px;">Loading folders...</div>`;
+    try {
+      const data = await api.listFiles(
+        cur.id,
+        "",
+        "",
+        false,
+        false,
+        dstLoc,
+        dstPlain,
+      );
+      const folders = (data.items || []).filter((it) => it.isFolder);
+      if (folders.length === 0) {
+        foldersEl.innerHTML = `<div class="muted" style="padding:10px;font-size:12px;">No subfolders here — files will be placed in this folder.</div>`;
+        return;
+      }
+      foldersEl.innerHTML = folders
+        .map(
+          (f) => `
+          <button type="button" class="mesh-item" data-dst-folder="${esc(f.id)}" data-dst-name="${esc(f.name)}" style="width:100%;justify-content:flex-start;">
+            <span>📁</span>
+            <span class="mesh-item-name">${esc(f.name)}</span>
+          </button>`,
+        )
+        .join("");
+      foldersEl.querySelectorAll("[data-dst-folder]").forEach((btn) => {
+        btn.onclick = () => {
+          dstTrail.push({
+            id: btn.dataset.dstFolder,
+            name: btn.dataset.dstName,
+          });
+          loadDstFolders();
+        };
+      });
+    } catch (err) {
+      foldersEl.innerHTML = `<div style="padding:10px;font-size:12px;color:#f87171;">${esc(err.message)}</div>`;
+    }
+  };
+
+  dstSel.onchange = () => {
+    dstTrail = [{ id: "root", name: "/" }];
+    loadDstFolders();
+  };
+  modeSel.onchange = () => {
+    dstTrail = [{ id: "root", name: "/" }];
+    loadDstFolders();
+  };
+  upBtn.onclick = () => {
+    if (dstTrail.length > 1) {
+      dstTrail.pop();
+      loadDstFolders();
+    }
+  };
+  mkdirBtn.onclick = async () => {
+    const dstLoc = dstSel.value;
+    const dstPlain = modeSel.value === "plain";
+    const cur = dstTrail[dstTrail.length - 1];
+    const name = await openPrompt("New Destination Folder", "", "Create");
+    if (!name) return;
+    try {
+      const created = await api.createFolder(cur.id, name, dstLoc, dstPlain);
+      toast(`Created "${name}"`);
+      if (created?.id) {
+        dstTrail.push({ id: created.id, name });
+      }
+      loadDstFolders();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+
   modal.classList.remove("hidden");
+  loadDstFolders();
 
   const close = () => modal.classList.add("hidden");
   $("#transfer-close").onclick = close;
@@ -2086,10 +2180,19 @@ function openTransferModal(item, srcLoc) {
   const run = async (move) => {
     const dstLoc = dstSel.value;
     const dstPlain = modeSel.value === "plain";
+    const cur = dstTrail[dstTrail.length - 1];
     if (!dstLoc) return;
     close();
+    const dstLabel = connected.find((l) => l.id === dstLoc)?.name || dstLoc;
+    const subLabel =
+      dstTrail.length > 1
+        ? ` / ${dstTrail
+            .slice(1)
+            .map((t) => t.name)
+            .join("/")}`
+        : "";
     toast(
-      `${move ? "Moving" : "Copying"} "${item.name}" to ${connected.find((l) => l.id === dstLoc)?.name || dstLoc}...`,
+      `${move ? "Moving" : "Copying"} "${item.name}" to ${dstLabel}${subLabel}...`,
     );
     try {
       await api.meshTransfer(
@@ -2097,11 +2200,13 @@ function openTransferModal(item, srcLoc) {
         dstLoc,
         [item.id],
         move,
-        "root",
+        cur.id,
         srcPlain,
         dstPlain,
       );
-      toast(`${move ? "Moved" : "Copied"} "${item.name}" successfully!`);
+      toast(
+        `${move ? "Moved" : "Copied"} "${item.name}" to ${dstLabel}${subLabel}!`,
+      );
       if (move) await loadAndRenderDrive(true);
       await refreshStatus();
     } catch (err) {

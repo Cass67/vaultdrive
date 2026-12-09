@@ -101,6 +101,7 @@ export const api = {
     globalSearch = false,
     refresh = false,
     loc = "",
+    plainOverride = undefined,
   ) => {
     const params = new URLSearchParams();
     if (parentId) params.set("parentId", parentId);
@@ -109,7 +110,8 @@ export const api = {
     if (globalSearch) params.set("global", "1");
     if (refresh) params.set("refresh", "1");
     if (loc && loc !== "primary") params.set("loc", loc);
-    if (plainMode) params.set("plain", "1");
+    const usePlain = plainOverride !== undefined ? plainOverride : plainMode;
+    if (usePlain) params.set("plain", "1");
     return request(`/api/files?${params.toString()}`);
   },
 
@@ -197,11 +199,19 @@ export const api = {
       method: "DELETE",
     }),
 
-  createFolder: (parentId, name, loc = "") =>
-    request(withLoc("/api/folders", loc), {
+  createFolder: (parentId, name, loc = "", plainOverride = undefined) => {
+    const params = [];
+    if (loc && loc !== "primary") params.push(`loc=${encodeURIComponent(loc)}`);
+    const usePlain = plainOverride !== undefined ? plainOverride : plainMode;
+    if (usePlain) params.push("plain=1");
+    const url = params.length
+      ? `/api/folders?${params.join("&")}`
+      : "/api/folders";
+    return request(url, {
       method: "POST",
       body: JSON.stringify({ parentId, name }),
-    }),
+    });
+  },
 
   uploadFiles: async (parentId, files, onProgress, loc = "") => {
     const CHUNK_SIZE = 32 * 1024 * 1024; // 32 MiB chunks stay well under Cloudflare Tunnel's 100 MB request cap

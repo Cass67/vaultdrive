@@ -15,7 +15,7 @@
     <title>VaultDrive — Encrypted Google Drive Cloud</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=22" />
+    <link rel="stylesheet" href="/styles.css?v=23" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -572,6 +572,59 @@
               <option value="plain">🔓 Unencrypted Drive Root (/)</option>
             </select>
           </div>
+          <div class="field">
+            <div
+              style="
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                margin-bottom: 6px;
+              "
+            >
+              <label style="margin: 0">Destination Folder</label>
+              <div style="display: flex; gap: 6px">
+                <button
+                  type="button"
+                  id="transfer-up-btn"
+                  class="btn btn-secondary btn-sm hidden"
+                  style="padding: 2px 8px; font-size: 11px"
+                >
+                  ⬆ Up
+                </button>
+                <button
+                  type="button"
+                  id="transfer-mkdir-btn"
+                  class="btn btn-secondary btn-sm"
+                  style="padding: 2px 8px; font-size: 11px"
+                >
+                  + Folder
+                </button>
+              </div>
+            </div>
+            <div
+              id="transfer-path"
+              class="code-box"
+              style="
+                margin-bottom: 6px;
+                padding: 6px 10px;
+                font-size: 12px;
+                word-break: break-all;
+              "
+            >
+              📁 /
+            </div>
+            <div
+              id="transfer-folders"
+              style="
+                max-height: 170px;
+                overflow-y: auto;
+                border: 1px solid var(--border);
+                border-radius: 8px;
+                background: var(--bg-panel);
+                padding: 4px;
+              "
+            ></div>
+          </div>
           <div style="display: flex; gap: 10px; margin-top: 14px">
             <button
               type="button"
@@ -597,6 +650,6 @@
     <!-- Toast Container -->
     <div id="toasts" class="toasts"></div>
 
-    <script type="module" src="/app.js?v=22"></script>
+    <script type="module" src="/app.js?v=23"></script>
   </body>
 </html>
