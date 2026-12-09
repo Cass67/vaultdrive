@@ -310,7 +310,7 @@ func (m *Mesh) RemoveLocation(id string) error {
 // - Plain -> Plain: raw plaintext pass-through
 // - Plain -> Encrypted: encrypts filename & stream on the fly
 // - Encrypted -> Plain: decrypts filename & stream on the fly
-func (m *Mesh) CopyBetween(ctx context.Context, c *crypt.Cipher, srcLocID, srcFileID, dstLocID, dstFolderID string, deleteSource bool) error {
+func (m *Mesh) CopyBetween(ctx context.Context, c *crypt.Cipher, srcLocID, srcFileID, dstLocID, dstFolderID string, deleteSource, srcPlain, dstPlain bool) error {
 	src, ok := m.Get(srcLocID)
 	if !ok || !src.IsConnected() {
 		return errors.New("source storage location is not connected")
@@ -319,15 +319,16 @@ func (m *Mesh) CopyBetween(ctx context.Context, c *crypt.Cipher, srcLocID, srcFi
 	if !ok || !dst.IsConnected() {
 		return errors.New("destination storage location is not connected")
 	}
-	srcPlain := m.IsPlain(srcLocID)
-	dstPlain := m.IsPlain(dstLocID)
-
 	if dstFolderID == "" || dstFolderID == "root" {
-		rootID, err := dst.EnsureRootFolder(ctx)
-		if err != nil {
-			return err
+		if dstPlain {
+			dstFolderID = PlainRootID
+		} else {
+			rootID, err := dst.EnsureRootFolder(ctx)
+			if err != nil {
+				return err
+			}
+			dstFolderID = rootID
 		}
-		dstFolderID = rootID
 	}
 
 	transformName := func(name string) string {

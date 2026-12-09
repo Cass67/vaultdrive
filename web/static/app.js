@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=21";
+import { api } from "./api.js?v=22";
 
 const state = {
   status: null,
@@ -1059,6 +1059,7 @@ function renderDriveUI() {
             </span>
           </div>
           <div class="file-actions">
+            <button class="mini-btn" data-act="transfer" data-id="${esc(item.id)}" title="Copy / Move to another drive">↗️</button>
             ${!item.isFolder ? `<button class="mini-btn" data-act="share" data-id="${esc(item.id)}" title="Share">🔗</button>` : ""}
             ${!item.isFolder ? `<button class="mini-btn" data-act="download" data-id="${esc(item.id)}" title="Download">⬇️</button>` : ""}
             <button class="mini-btn" data-act="rename" data-id="${esc(item.id)}" title="Rename">✏️</button>
@@ -1089,6 +1090,7 @@ function renderDriveUI() {
               <td>${item.isFolder ? "—" : formatBytes(item.size)}</td>
               <td>${formatDate(item.modifiedTime)}</td>
               <td>
+                <button class="mini-btn" data-act="transfer" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;" title="Copy / Move to another drive">↗️</button>
                 ${!item.isFolder ? `<button class="mini-btn" data-act="share" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;" title="Share">🔗</button>` : ""}
                 ${!item.isFolder ? `<button class="mini-btn" data-act="download" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;">⬇️</button>` : ""}
                 <button class="mini-btn" data-act="rename" data-id="${esc(item.id)}" style="width:auto;padding:4px 8px;">✏️</button>
@@ -1239,7 +1241,14 @@ function renderDriveUI() {
       `${move ? "Moving" : "Copying"} ${ids.length} item(s) across cloud drives...`,
     );
     try {
-      await api.meshTransfer(state.activeLoc, dstLoc, ids, move);
+      await api.meshTransfer(
+        state.activeLoc,
+        dstLoc,
+        ids,
+        move,
+        "root",
+        state.plainMode,
+      );
       state.selectedIds.clear();
       toast(`${move ? "Moved" : "Copied"} ${ids.length} item(s) successfully!`);
       await refreshStatus();
@@ -1324,7 +1333,9 @@ function renderDriveUI() {
       if (!item) return;
       const act = btn.dataset.act;
       const loc = item.locationId || state.activeLoc;
-      if (act === "share") {
+      if (act === "transfer") {
+        openTransferModal(item, loc);
+      } else if (act === "share") {
         openShareModal(item);
       } else if (act === "download") {
         window.location.href = api.streamUrl(item.id, true, loc);
@@ -2045,6 +2056,60 @@ function switchView(view) {
 function closeMobileSidebar() {
   $("#sidebar").classList.remove("open");
   $("#sidebar-backdrop").classList.add("hidden");
+}
+
+function openTransferModal(item, srcLoc) {
+  const modal = $("#transfer-modal");
+  const dstSel = $("#transfer-dst-loc");
+  const modeSel = $("#transfer-dst-mode");
+  const connected = (state.locations || []).filter((l) => l.connected);
+  dstSel.innerHTML = connected
+    .map(
+      (l) =>
+        `<option value="${esc(l.id)}" ${l.id !== srcLoc ? "selected" : ""}>${esc(l.name)} (${esc(l.kind)})</option>`,
+    )
+    .join("");
+  const other = connected.find((l) => l.id !== srcLoc);
+  if (other) dstSel.value = other.id;
+  modeSel.value = "encrypted";
+  const srcPlain = state.plainMode || !item.encrypted;
+  $("#transfer-summary").textContent =
+    `${item.isFolder ? "📁" : "📄"} ${item.name} (${srcPlain ? "Unencrypted" : "Encrypted"})`;
+  modal.classList.remove("hidden");
+
+  const close = () => modal.classList.add("hidden");
+  $("#transfer-close").onclick = close;
+  modal.onclick = (e) => {
+    if (e.target.id === "transfer-modal") close();
+  };
+
+  const run = async (move) => {
+    const dstLoc = dstSel.value;
+    const dstPlain = modeSel.value === "plain";
+    if (!dstLoc) return;
+    close();
+    toast(
+      `${move ? "Moving" : "Copying"} "${item.name}" to ${connected.find((l) => l.id === dstLoc)?.name || dstLoc}...`,
+    );
+    try {
+      await api.meshTransfer(
+        srcLoc,
+        dstLoc,
+        [item.id],
+        move,
+        "root",
+        srcPlain,
+        dstPlain,
+      );
+      toast(`${move ? "Moved" : "Copied"} "${item.name}" successfully!`);
+      if (move) await loadAndRenderDrive(true);
+      await refreshStatus();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  $("#transfer-copy-btn").onclick = () => run(false);
+  $("#transfer-move-btn").onclick = () => run(true);
 }
 
 function openAddLocationModal() {

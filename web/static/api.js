@@ -49,10 +49,26 @@ export const api = {
     }),
   removeLocation: (id) =>
     request(`/api/locations/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  meshTransfer: (srcLoc, dstLoc, ids, move = false, dstFolderId = "root") =>
+  meshTransfer: (
+    srcLoc,
+    dstLoc,
+    ids,
+    move = false,
+    dstFolderId = "root",
+    srcPlain = undefined,
+    dstPlain = undefined,
+  ) =>
     request("/api/mesh/transfer", {
       method: "POST",
-      body: JSON.stringify({ srcLoc, dstLoc, dstFolderId, ids, move }),
+      body: JSON.stringify({
+        srcLoc,
+        dstLoc,
+        dstFolderId,
+        ids,
+        move,
+        ...(srcPlain !== undefined ? { srcPlain } : {}),
+        ...(dstPlain !== undefined ? { dstPlain } : {}),
+      }),
     }),
 
   saveGoogleConfig: (clientId, clientSecret, driveRootFolderName) =>

@@ -154,6 +154,8 @@ func (s *Server) handleMeshTransfer(w http.ResponseWriter, r *http.Request) {
 		DstFolderID string   `json:"dstFolderId"`
 		IDs         []string `json:"ids"`
 		Move        bool     `json:"move"`
+		SrcPlain    *bool    `json:"srcPlain,omitempty"`
+		DstPlain    *bool    `json:"dstPlain,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil || len(body.IDs) == 0 || body.DstLoc == "" {
 		writeError(w, http.StatusBadRequest, "dstLoc and ids are required")
@@ -162,13 +164,21 @@ func (s *Server) handleMeshTransfer(w http.ResponseWriter, r *http.Request) {
 	if body.SrcLoc == "" {
 		body.SrcLoc = storage.PrimaryLocationID
 	}
-	if body.SrcLoc == body.DstLoc {
-		writeError(w, http.StatusBadRequest, "source and destination locations must differ")
+	srcPlain := s.mesh.IsPlain(body.SrcLoc)
+	if body.SrcPlain != nil {
+		srcPlain = *body.SrcPlain
+	}
+	dstPlain := s.mesh.IsPlain(body.DstLoc)
+	if body.DstPlain != nil {
+		dstPlain = *body.DstPlain
+	}
+	if body.SrcLoc == body.DstLoc && srcPlain == dstPlain {
+		writeError(w, http.StatusBadRequest, "source and destination locations/modes must differ")
 		return
 	}
 	transferred := 0
 	for _, id := range body.IDs {
-		if err := s.mesh.CopyBetween(r.Context(), c, body.SrcLoc, id, body.DstLoc, body.DstFolderID, body.Move); err != nil {
+		if err := s.mesh.CopyBetween(r.Context(), c, body.SrcLoc, id, body.DstLoc, body.DstFolderID, body.Move, srcPlain, dstPlain); err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}

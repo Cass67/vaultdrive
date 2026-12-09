@@ -15,7 +15,7 @@
     <title>VaultDrive — Encrypted Google Drive Cloud</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=21" />
+    <link rel="stylesheet" href="/styles.css?v=22" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -539,9 +539,64 @@
       </div>
     </div>
 
+    <!-- Copy / Move to Cloud Drive Modal -->
+    <div
+      id="transfer-modal"
+      class="modal hidden"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="modal-card modal-sm" style="max-width: 440px">
+        <div class="modal-header">
+          <h2 class="modal-title">↗️ Copy / Move to Cloud Drive</h2>
+          <button id="transfer-close" class="icon-btn" aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <div class="modal-form">
+          <p
+            id="transfer-summary"
+            class="muted"
+            style="margin: 0 0 12px; word-break: break-word"
+          ></p>
+          <div class="field">
+            <label>Destination Cloud Drive</label>
+            <select id="transfer-dst-loc" class="input"></select>
+          </div>
+          <div class="field">
+            <label>Destination Mode</label>
+            <select id="transfer-dst-mode" class="input">
+              <option value="encrypted">
+                🔒 Encrypted Vault (/VaultDrive)
+              </option>
+              <option value="plain">🔓 Unencrypted Drive Root (/)</option>
+            </select>
+          </div>
+          <div style="display: flex; gap: 10px; margin-top: 14px">
+            <button
+              type="button"
+              id="transfer-copy-btn"
+              class="btn btn-primary"
+              style="flex: 1"
+            >
+              📋 Copy
+            </button>
+            <button
+              type="button"
+              id="transfer-move-btn"
+              class="btn btn-secondary"
+              style="flex: 1"
+            >
+              ✂️ Move
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast Container -->
     <div id="toasts" class="toasts"></div>
 
-    <script type="module" src="/app.js?v=21"></script>
+    <script type="module" src="/app.js?v=22"></script>
   </body>
 </html>
