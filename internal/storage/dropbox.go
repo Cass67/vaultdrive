@@ -151,6 +151,9 @@ func (d *DropboxProvider) apiPOST(ctx context.Context, endpoint string, payload 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := checkHTTP("dropbox", resp); err != nil {
+		if strings.Contains(err.Error(), "missing_scope") {
+			return fmt.Errorf("%w — open Dropbox App Console → Permissions tab, enable account_info.read, files.metadata.read/write, files.content.read/write, click Submit, then remove & re-add this Dropbox location", err)
+		}
 		return err
 	}
 	if out != nil {

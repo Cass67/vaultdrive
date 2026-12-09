@@ -231,6 +231,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
+	// Cloudflare replaces 502 Bad Gateway JSON bodies with an HTML error page.
+	// Use 424 Failed Dependency so the web UI always receives the real upstream error.
+	if status == http.StatusBadGateway {
+		status = http.StatusFailedDependency
+	}
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 

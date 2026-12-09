@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=13";
+import { api } from "./api.js?v=14";
 
 const state = {
   status: null,
@@ -1992,7 +1992,7 @@ function openAddLocationModal() {
 
     const helpers = {
       gdrive: `Uses your existing Google OAuth app (Redirect URI: <code>${esc(redir)}</code>) — add extra Google Drive accounts (15 GB free each) or separate vault folders in 1 click!`,
-      dropbox: `One-time setup (no card needed): <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener" style="color:#60a5fa;">Open Dropbox App Console ↗</a> → Create Scoped App (Full Dropbox) → Add Redirect URI: <code>${esc(redir)}</code>`,
+      dropbox: `One-time setup (no card needed): <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener" style="color:#60a5fa;">Open Dropbox App Console ↗</a> → Create Scoped App → In <b>Permissions</b> tab enable <code>account_info.read</code>, <code>files.metadata.read/write</code>, <code>files.content.read/write</code> &amp; click Submit → In <b>Settings</b> add Redirect URI: <code>${esc(redir)}</code>`,
       koofr: `10 GB free, no developer console! <a href="https://app.koofr.net/app/admin/preferences/password" target="_blank" rel="noopener" style="color:#60a5fa;">Generate a Koofr App Password ↗</a>, enter your Koofr email and app password below.`,
       infinicloud: `20 GB free, no developer console! Sign in at <a href="https://infini-cloud.net/en/" target="_blank" rel="noopener" style="color:#60a5fa;">InfiniCLOUD My Page ↗</a>, enable <b>Apps Connection (WebDAV)</b>, and paste your server URL, username, and apps password below.`,
       b2: `10 GB free, no credit card! <a href="https://secure.backblaze.com/b2_buckets.htm" target="_blank" rel="noopener" style="color:#60a5fa;">Open Backblaze B2 Buckets ↗</a> → Create a Private Bucket → Go to <b>Application Keys</b> and copy Key ID, Application Key, and S3 Endpoint.`,
