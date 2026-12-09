@@ -41,6 +41,7 @@ body {
 .app-shell {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -54,6 +55,8 @@ body {
   flex-direction: column;
   padding: 20px 14px;
   z-index: 30;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .brand {
@@ -85,6 +88,11 @@ body {
   flex-direction: column;
   gap: 4px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
 }
 
 .nav-item {
@@ -152,8 +160,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 160px;
-  overflow-y: auto;
 }
 .mesh-item {
   display: flex;
@@ -249,9 +255,11 @@ body {
 .sidebar-footer {
   border-top: 1px solid var(--border);
   padding-top: 14px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .quota-box {
@@ -1286,6 +1294,8 @@ select.input {
     top: 0;
     bottom: 0;
     left: 0;
+    height: 100vh;
+    height: 100dvh;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
   }
