@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=20";
+import { api } from "./api.js?v=21";
 
 const state = {
   status: null,
@@ -1113,10 +1113,10 @@ function renderDriveUI() {
           <button id="btn-upload" class="btn btn-primary btn-sm">⬆️ Upload</button>
           <button id="btn-upload-folder" class="btn btn-secondary btn-sm">📂 Upload Folder</button>
           <button id="btn-mkdir" class="btn btn-secondary btn-sm">📁 New Folder</button>
-          <button id="btn-toggle-plain" class="btn btn-sm ${state.plainMode ? "btn-primary" : "btn-secondary"}" title="Toggle between encrypted VaultDrive folder and all unencrypted files on this drive">${state.plainMode ? "🔓 All Files" : "🔒 Vault Only"}</button>
         `
             : ""
         }
+        <button id="btn-toggle-plain" class="btn btn-sm ${state.plainMode ? "btn-primary" : "btn-secondary"}" title="Toggle between encrypted VaultDrive folder and all unencrypted files">${state.plainMode ? "🔓 All Files" : "🔒 Vault Only"}</button>
         <select id="sort-select" class="cinema-select" title="Sort order">
           <option value="name-asc" ${state.sortBy === "name-asc" ? "selected" : ""}>Name A–Z</option>
           <option value="name-desc" ${state.sortBy === "name-desc" ? "selected" : ""}>Name Z–A</option>
@@ -1195,11 +1195,13 @@ function renderDriveUI() {
         toast(err.message, true);
       }
     };
-    const togglePlainBtn = $("#btn-toggle-plain");
-    if (togglePlainBtn) {
-      togglePlainBtn.onclick = () => {
-        state.plainMode = !state.plainMode;
-        api.setPlainMode(state.plainMode);
+  }
+  const togglePlainBtn = $("#btn-toggle-plain");
+  if (togglePlainBtn) {
+    togglePlainBtn.onclick = () => {
+      state.plainMode = !state.plainMode;
+      api.setPlainMode(state.plainMode);
+      if (state.view === "drive") {
         const curLoc = (state.locations || []).find(
           (l) => l.id === state.activeLoc,
         );
@@ -1210,10 +1212,10 @@ function renderDriveUI() {
             name: state.plainMode ? `${baseName} (All Files)` : baseName,
           },
         ];
-        state.selectedIds.clear();
-        loadAndRenderDrive();
-      };
-    }
+      }
+      state.selectedIds.clear();
+      loadAndRenderDrive();
+    };
   }
   $("#btn-layout").onclick = () => {
     state.layout = state.layout === "grid" ? "list" : "grid";

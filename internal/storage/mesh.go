@@ -588,6 +588,9 @@ func (g *gdriveAdapter) ListTrashed(ctx context.Context) ([]drive.DriveFile, err
 	return g.client.ListTrashed(ctx)
 }
 func (g *gdriveAdapter) WalkVaultRecursive(ctx context.Context, r string, m int) ([]drive.VaultWalkEntry, int, error) {
+	if r == PlainRootID {
+		r = "root"
+	}
 	return g.client.WalkVaultRecursive(ctx, r, m)
 }
 func (g *gdriveAdapter) InvalidateWalkCache() { g.client.InvalidateWalkCache() }

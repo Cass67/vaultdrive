@@ -113,7 +113,8 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		var allItems []VaultItem
 		for _, prov := range s.mesh.Connected() {
-			rootID, err := prov.EnsureRootFolder(r.Context())
+			plain := s.isPlainReq(r, prov.ID())
+			rootID, err := s.resolveRootParent(r.Context(), prov, "root", plain)
 			if err != nil {
 				continue
 			}
@@ -121,7 +122,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			items := s.decryptWalkEntries(c, entries, searchQ, filterView, s.mesh.IsPlain(prov.ID()))
+			items := s.decryptWalkEntries(c, entries, searchQ, filterView, plain)
 			for i := range items {
 				items[i].LocationID = prov.ID()
 				items[i].LocationName = prov.Name()
