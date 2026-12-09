@@ -25,6 +25,7 @@ type LocationSummary struct {
 	Connected   bool              `json:"connected"`
 	Configured  bool              `json:"configured"`
 	RedirectURI string            `json:"redirectUri,omitempty"`
+	MaxBytes    int64             `json:"maxBytes,omitempty"`
 	About       *drive.DriveAbout `json:"about,omitempty"`
 }
 
@@ -186,6 +187,7 @@ func (m *Mesh) Summaries(ctx context.Context) ([]LocationSummary, int64, int64) 
 				sum.RedirectURI = baseURL + "/api/auth/google/callback"
 			} else if cfg, ok := locByID[prov.ID()]; ok {
 				sum.RootFolder = cfg.RootFolder
+				sum.MaxBytes = cfg.MaxBytes
 				switch cfg.Kind {
 				case "onedrive", "dropbox", "gdrive":
 					cid, csec := cfg.ClientID, cfg.ClientSecret
@@ -206,6 +208,9 @@ func (m *Mesh) Summaries(ctx context.Context) ([]LocationSummary, int64, int64) 
 			}
 			if prov.IsConnected() {
 				if about, err := prov.About(ctx); err == nil && about != nil {
+					if sum.MaxBytes > 0 && (about.StorageLimit == 0 || sum.MaxBytes < about.StorageLimit) {
+						about.StorageLimit = sum.MaxBytes
+					}
 					sum.About = about
 					mu.Lock()
 					totalUsage += about.StorageUsage
@@ -331,6 +336,11 @@ func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, d
 			return nil
 		}
 
+		// Enforce destination hard storage cap before transferring any bytes
+		if err := m.CheckQuota(ctx, dstLocID, meta.Size); err != nil {
+			return err
+		}
+
 		// Stream raw rclone-crypt ciphertext directly from source provider -> destination provider
 		rc, err := src.DownloadRange(ctx, meta.ID, 0, -1)
 		if err != nil {
@@ -349,6 +359,62 @@ func (m *Mesh) CopyBetween(ctx context.Context, srcLocID, srcFileID, dstLocID, d
 		_ = src.Trash(ctx, srcFileID)
 	}
 	return nil
+}
+
+// CheckQuota verifies that writing incomingEncBytes to locID will not exceed
+// either the user-configured MaxBytes cap or the provider's own storage limit.
+func (m *Mesh) CheckQuota(ctx context.Context, locID string, incomingEncBytes int64) error {
+	if incomingEncBytes <= 0 {
+		return nil
+	}
+	prov, ok := m.Get(locID)
+	if !ok {
+		return nil
+	}
+	var capBytes int64
+	if locID != "" && locID != PrimaryLocationID {
+		for _, l := range m.store.Get().Locations {
+			if l.ID == locID {
+				capBytes = l.MaxBytes
+				break
+			}
+		}
+	}
+	about, err := prov.About(ctx)
+	if err != nil || about == nil {
+		// If a hard cap is configured but we cannot verify usage, fail closed if upload alone exceeds cap.
+		if capBytes > 0 && incomingEncBytes > capBytes {
+			return fmt.Errorf("storage cap reached for %s: upload (%s) exceeds hard limit (%s)", prov.Name(), fmtBytes(incomingEncBytes), fmtBytes(capBytes))
+		}
+		return nil
+	}
+	limit := about.StorageLimit
+	if capBytes > 0 && (limit == 0 || capBytes < limit) {
+		limit = capBytes
+	}
+	if limit > 0 && about.StorageUsage+incomingEncBytes > limit {
+		return fmt.Errorf("storage cap reached for %s: %s used + %s upload exceeds %s hard limit (blocked to prevent overage)",
+			prov.Name(), fmtBytes(about.StorageUsage), fmtBytes(incomingEncBytes), fmtBytes(limit))
+	}
+	return nil
+}
+
+func fmtBytes(b int64) string {
+	const (
+		kb = 1000
+		mb = 1000 * kb
+		gb = 1000 * mb
+	)
+	switch {
+	case b >= gb:
+		return fmt.Sprintf("%.2f GB", float64(b)/float64(gb))
+	case b >= mb:
+		return fmt.Sprintf("%.1f MB", float64(b)/float64(mb))
+	case b >= kb:
+		return fmt.Sprintf("%.1f KB", float64(b)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
 }
 
 // gdriveAdapter adapts the existing primary *drive.Client to storage.Provider.

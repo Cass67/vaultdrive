@@ -15,7 +15,7 @@
     <title>VaultDrive — Encrypted Google Drive Cloud</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=17" />
+    <link rel="stylesheet" href="/styles.css?v=18" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -378,6 +378,21 @@
                 required
               />
             </div>
+            <div class="field">
+              <label
+                >🛡️ Hard Storage Cap in GB (optional — blocks uploads before
+                overage)</label
+              >
+              <input
+                id="loc-max-gb"
+                class="input"
+                name="maxGB"
+                type="number"
+                step="0.1"
+                min="0"
+                placeholder="Leave blank to use provider's hard limit (e.g. 9.5 for R2/B2)"
+              />
+            </div>
 
             <div
               id="loc-helper-box"
@@ -508,6 +523,6 @@
     <!-- Toast Container -->
     <div id="toasts" class="toasts"></div>
 
-    <script type="module" src="/app.js?v=17"></script>
+    <script type="module" src="/app.js?v=18"></script>
   </body>
 </html>

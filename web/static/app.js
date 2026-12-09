@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=17";
+import { api } from "./api.js?v=18";
 
 const state = {
   status: null,
@@ -519,9 +519,10 @@ function updateChrome() {
           loc.kind === "onedrive";
         const lim = loc.about?.storageLimit || 0;
         const use = loc.about?.storageUsage || 0;
+        const capBadge = loc.maxBytes ? "🛡️ " : "";
         const sub =
           lim > 0
-            ? `<div class="mesh-item-sub">${formatBytes(Math.max(0, lim - use))} free · ${formatBytes(lim)}</div>`
+            ? `<div class="mesh-item-sub">${capBadge}${formatBytes(Math.max(0, lim - use))} free · ${formatBytes(lim)}</div>`
             : "";
         return `
       <div class="mesh-row">
@@ -2051,6 +2052,14 @@ function openAddLocationModal() {
     const davInput = form.elements.davEndpoint;
     const s3Input = form.elements.endpoint;
     const regionInput = form.elements.region;
+    const maxGBInput = form.elements.maxGB;
+    if (preset === "r2" || preset === "b2") {
+      maxGBInput.value = "9.5";
+    } else if (preset === "s3") {
+      maxGBInput.value = "19.5";
+    } else {
+      maxGBInput.value = "";
+    }
     if (preset === "koofr") {
       davInput.value = "https://app.koofr.net/dav/Koofr";
       davInput.placeholder = "https://app.koofr.net/dav/Koofr";
@@ -2109,10 +2118,16 @@ function openAddLocationModal() {
     const preset = String(fd.get("kind") || "");
     const kind = presetToKind[preset] || preset;
     const ready = Boolean(state.status?.providerOAuthReady?.[kind]);
+    const maxGBVal = parseFloat(String(fd.get("maxGB") || "").trim());
+    const maxBytes =
+      Number.isFinite(maxGBVal) && maxGBVal > 0
+        ? Math.round(maxGBVal * 1000 * 1000 * 1000)
+        : 0;
     const payload = {
       kind,
       name: String(fd.get("name") || "").trim(),
       rootFolder: String(fd.get("rootFolder") || "VaultDrive").trim(),
+      maxBytes,
       clientId: String(fd.get("clientId") || "").trim(),
       clientSecret: String(fd.get("clientSecret") || "").trim(),
       endpoint:

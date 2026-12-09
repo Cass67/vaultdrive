@@ -69,6 +69,8 @@ type LocationConfig struct {
 	// WebDAV (Koofr, InfiniCLOUD, Nextcloud, pCloud, Box)
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	// Optional hard storage cap in bytes (0 = use provider's own limit; prevents free-tier overages on R2/B2/S3)
+	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
 
 // OAuthAppCreds stores reusable OAuth client credentials per provider kind (onedrive, dropbox, gdrive).

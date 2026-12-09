@@ -308,6 +308,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentID := strings.TrimSpace(r.URL.Query().Get("parentId"))
+	if r.ContentLength > 0 {
+		if err := s.mesh.CheckQuota(r.Context(), prov.ID(), crypt.EncryptedSize(r.ContentLength)); err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
+	}
 	if parentID == "" || parentID == "root" {
 		rootID, err := prov.EnsureRootFolder(r.Context())
 		if err != nil {
@@ -385,6 +391,12 @@ func (s *Server) handleUploadSessionStart(w http.ResponseWriter, r *http.Request
 	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Filename) == "" {
 		writeError(w, http.StatusBadRequest, "filename is required")
 		return
+	}
+	if body.Size > 0 {
+		if err := s.mesh.CheckQuota(r.Context(), prov.ID(), crypt.EncryptedSize(body.Size)); err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
 	}
 	parentID := strings.TrimSpace(body.ParentID)
 	if parentID == "" || parentID == "root" {
@@ -991,6 +1003,10 @@ func (s *Server) handleUpdateFileContent(w http.ResponseWriter, r *http.Request)
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.mesh.CheckQuota(r.Context(), prov.ID(), crypt.EncryptedSize(int64(len(body.Content)))); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
 	encReader, err := c.EncryptReader(strings.NewReader(body.Content))

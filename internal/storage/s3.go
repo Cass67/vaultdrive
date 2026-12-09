@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cass67/vaultdrive/internal/config"
@@ -28,7 +29,16 @@ import (
 // Object keys (relative to bucket) serve as DriveFile.ID; folder markers end with "/".
 type S3Provider struct {
 	locBase
-	hc *http.Client
+	hc          *http.Client
+	usageMu     sync.Mutex
+	cachedUsage int64
+	usageAt     time.Time
+}
+
+func (s *S3Provider) invalidateUsage() {
+	s.usageMu.Lock()
+	s.usageAt = time.Time{}
+	s.usageMu.Unlock()
 }
 
 func NewS3Provider(store *config.Store, locID string) *S3Provider {
@@ -176,11 +186,76 @@ func (s *S3Provider) signAndDo(ctx context.Context, method, key string, query ur
 	return s.hc.Do(req)
 }
 
-func (s *S3Provider) About(_ context.Context) (*drive.DriveAbout, error) {
+func (s *S3Provider) About(ctx context.Context) (*drive.DriveAbout, error) {
 	cfg, _ := s.getCfg()
+	s.usageMu.Lock()
+	if !s.usageAt.IsZero() && time.Since(s.usageAt) < 60*time.Second {
+		u := s.cachedUsage
+		s.usageMu.Unlock()
+		return &drive.DriveAbout{
+			DisplayName:  cfg.Bucket,
+			Email:        cfg.Endpoint,
+			StorageUsage: u,
+			StorageLimit: cfg.MaxBytes,
+		}, nil
+	}
+	s.usageMu.Unlock()
+
+	var total int64
+	contToken := ""
+	for {
+		q := url.Values{}
+		q.Set("list-type", "2")
+		if contToken != "" {
+			q.Set("continuation-token", contToken)
+		}
+		resp, err := s.signAndDo(ctx, http.MethodGet, "", q, nil, nil)
+		if err != nil {
+			return &drive.DriveAbout{
+				DisplayName:  cfg.Bucket,
+				Email:        cfg.Endpoint,
+				StorageLimit: cfg.MaxBytes,
+			}, nil
+		}
+		if err := checkHTTP("s3", resp); err != nil {
+			_ = resp.Body.Close()
+			return &drive.DriveAbout{
+				DisplayName:  cfg.Bucket,
+				Email:        cfg.Endpoint,
+				StorageLimit: cfg.MaxBytes,
+			}, nil
+		}
+		var out struct {
+			Contents []struct {
+				Size int64 `xml:"Size"`
+			} `xml:"Contents"`
+			IsTruncated           bool   `xml:"IsTruncated"`
+			NextContinuationToken string `xml:"NextContinuationToken"`
+		}
+		err = xml.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		if err != nil {
+			break
+		}
+		for _, c := range out.Contents {
+			total += c.Size
+		}
+		if !out.IsTruncated || out.NextContinuationToken == "" {
+			break
+		}
+		contToken = out.NextContinuationToken
+	}
+
+	s.usageMu.Lock()
+	s.cachedUsage = total
+	s.usageAt = time.Now()
+	s.usageMu.Unlock()
+
 	return &drive.DriveAbout{
-		DisplayName: cfg.Bucket,
-		Email:       cfg.Endpoint,
+		DisplayName:  cfg.Bucket,
+		Email:        cfg.Endpoint,
+		StorageUsage: total,
+		StorageLimit: cfg.MaxBytes,
 	}, nil
 }
 
@@ -341,6 +416,7 @@ func (s *S3Provider) CreateFolder(ctx context.Context, parentID, name string) (*
 		return nil, err
 	}
 	s.InvalidateWalkCache()
+	s.invalidateUsage()
 	return &drive.DriveFile{ID: key, Name: name, MimeType: drive.FolderMimeType}, nil
 }
 
@@ -380,6 +456,7 @@ func (s *S3Provider) putKey(ctx context.Context, key string, content io.Reader) 
 		return nil, err
 	}
 	s.InvalidateWalkCache()
+	s.invalidateUsage()
 	return &drive.DriveFile{
 		ID:           key,
 		Name:         path.Base(key),
@@ -466,6 +543,7 @@ func (s *S3Provider) DeletePermanent(ctx context.Context, fileID string) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	s.clearCaches()
+	s.invalidateUsage()
 	return checkHTTP("s3", resp)
 }
 
